@@ -1,0 +1,1144 @@
+<?php
+// File: result_system/class_merit_list.php
+
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+error_reporting(0);
+ini_set('display_errors', '0');
+
+if (!isset($_SESSION['user_id'])) {
+    header('Location: login.php');
+    exit;
+}
+
+require_once __DIR__ . '/db_config.php';
+
+$current_user_id = (int) ($_SESSION['user_id'] ?? 0);
+$current_username = (string) ($_SESSION['username'] ?? '');
+$current_user_type = strtolower(trim((string) (
+    $_SESSION['user_type']
+    ?? $_SESSION['role']
+    ?? 'teacher'
+)));
+
+$is_admin = in_array(
+    $current_user_type,
+    ['admin', 'administrator'],
+    true
+);
+
+$teacher_scope = null;
+$teacher_scope_error = '';
+
+function meritE($value): string
+{
+    return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+}
+
+function meritClassNumber(string $className): int
+{
+    return preg_match('/\d+/', $className, $match)
+        ? (int) $match[0]
+        : 0;
+}
+
+function normalizeMeritGroup(string $groupName): string
+{
+    $groupName = strtolower(trim($groupName));
+
+    if (in_array($groupName, ['science', 'sci'], true)) {
+        return 'Science';
+    }
+
+    if (in_array(
+        $groupName,
+        ['commerce', 'business studies', 'business', 'com'],
+        true
+    )) {
+        return 'Commerce';
+    }
+
+    if (in_array(
+        $groupName,
+        ['arts', 'humanities', 'humanity'],
+        true
+    )) {
+        return 'Arts';
+    }
+
+    return 'Common';
+}
+
+
+function normalizeMeritSection(string $sectionName): string
+{
+    return strtoupper((string) preg_replace(
+        '/[^A-Z0-9]/i',
+        '',
+        trim($sectionName)
+    ));
+}
+
+function isMeritLeadSection(
+    string $groupName,
+    string $sectionName
+): bool {
+    $groupName =
+        normalizeMeritGroup($groupName);
+
+    $sectionKey =
+        normalizeMeritSection($sectionName);
+
+    if ($groupName === 'Science') {
+        return in_array(
+            $sectionKey,
+            ['SCA1', 'SCIENCEA1'],
+            true
+        );
+    }
+
+    if ($groupName === 'Commerce') {
+        return in_array(
+            $sectionKey,
+            ['BSA', 'COMMERCEA', 'BUSINESSSTUDIESA'],
+            true
+        );
+    }
+
+    if ($groupName === 'Arts') {
+        return in_array(
+            $sectionKey,
+            [
+                'A',
+                'HUMA',
+                'ARTSA',
+                'HUMANITIESA',
+                'HUMANITYA',
+            ],
+            true
+        );
+    }
+
+    return false;
+}
+
+function meritSameClass(
+    string $leftClass,
+    string $rightClass
+): bool {
+    $leftClass = trim($leftClass);
+    $rightClass = trim($rightClass);
+
+    if (
+        strcasecmp(
+            $leftClass,
+            $rightClass
+        ) === 0
+    ) {
+        return true;
+    }
+
+    $leftNumber =
+        meritClassNumber($leftClass);
+
+    $rightNumber =
+        meritClassNumber($rightClass);
+
+    return (
+        $leftNumber > 0 &&
+        $leftNumber === $rightNumber
+    );
+}
+
+function meritSectionMatchesGroup(
+    string $sectionName,
+    string $groupName,
+    array $assignmentGroupMap = []
+): bool {
+    $sectionKey =
+        normalizeMeritSection(
+            $sectionName
+        );
+
+    $groupName =
+        normalizeMeritGroup(
+            $groupName
+        );
+
+    if (
+        isset($assignmentGroupMap[$sectionKey]) &&
+        normalizeMeritGroup(
+            $assignmentGroupMap[$sectionKey]
+        ) === $groupName
+    ) {
+        return true;
+    }
+
+    if ($groupName === 'Science') {
+        return (
+            strpos($sectionKey, 'SC') === 0 ||
+            strpos($sectionKey, 'SCIENCE') !== false
+        );
+    }
+
+    if ($groupName === 'Commerce') {
+        return (
+            strpos($sectionKey, 'BS') === 0 ||
+            strpos($sectionKey, 'COMMERCE') !== false ||
+            strpos($sectionKey, 'BUSINESS') !== false
+        );
+    }
+
+    if ($groupName === 'Arts') {
+        return (
+            strpos($sectionKey, 'HUM') === 0 ||
+            strpos($sectionKey, 'ART') === 0 ||
+            strpos($sectionKey, 'HUMAN') === 0
+        );
+    }
+
+    return false;
+}
+
+function loadMeritActualSections(
+    PDO $pdoResult,
+    PDO $pdoAttendance,
+    string $className,
+    string $groupName = '',
+    bool $filterByGroup = false
+): array {
+    $assignmentGroupMap = [];
+    $assignmentSections = [];
+
+    $assignmentStmt = $pdoResult->prepare(
+        "SELECT
+            section_name,
+            COALESCE(group_name, 'Common') AS group_name
+         FROM class_teachers
+         WHERE
+            TRIM(CAST(class_name AS CHAR)) = TRIM(?)
+         ORDER BY section_name ASC"
+    );
+
+    $assignmentStmt->execute([$className]);
+
+    foreach (
+        $assignmentStmt->fetchAll(PDO::FETCH_ASSOC)
+        as $row
+    ) {
+        $sectionName =
+            trim((string)$row['section_name']);
+
+        if ($sectionName === '') {
+            continue;
+        }
+
+        $sectionKey =
+            normalizeMeritSection(
+                $sectionName
+            );
+
+        $assignmentGroupMap[$sectionKey] =
+            (string)$row['group_name'];
+
+        $assignmentSections[] =
+            $sectionName;
+    }
+
+    $studentSectionStmt =
+        $pdoAttendance->query(
+            "SELECT DISTINCT
+                class,
+                section
+             FROM students
+             WHERE
+                section IS NOT NULL
+                AND TRIM(CAST(section AS CHAR)) <> ''
+             ORDER BY section ASC"
+        );
+
+    $actualSections = [];
+
+    foreach (
+        $studentSectionStmt->fetchAll(PDO::FETCH_ASSOC)
+        as $row
+    ) {
+        if (
+            !meritSameClass(
+                (string)$row['class'],
+                $className
+            )
+        ) {
+            continue;
+        }
+
+        $sectionName =
+            trim((string)$row['section']);
+
+        if ($sectionName === '') {
+            continue;
+        }
+
+        if (
+            $filterByGroup &&
+            !meritSectionMatchesGroup(
+                $sectionName,
+                $groupName,
+                $assignmentGroupMap
+            )
+        ) {
+            continue;
+        }
+
+        $actualSections[] =
+            $sectionName;
+    }
+
+    if (!$actualSections) {
+        foreach (
+            $assignmentSections
+            as $sectionName
+        ) {
+            if (
+                $filterByGroup &&
+                !meritSectionMatchesGroup(
+                    $sectionName,
+                    $groupName,
+                    $assignmentGroupMap
+                )
+            ) {
+                continue;
+            }
+
+            $actualSections[] =
+                $sectionName;
+        }
+    }
+
+    $unique = [];
+
+    foreach ($actualSections as $sectionName) {
+        $key =
+            normalizeMeritSection(
+                $sectionName
+            );
+
+        if (
+            $key !== '' &&
+            !isset($unique[$key])
+        ) {
+            $unique[$key] =
+                $sectionName;
+        }
+    }
+
+    return array_values($unique);
+}
+
+function loadTeacherMeritScope(
+    PDO $pdoResult,
+    PDO $pdoAttendance,
+    int $teacherId,
+    string $username
+): array {
+    $assignmentStmt = $pdoResult->prepare(
+        "SELECT
+            id,
+            class_name,
+            section_name,
+            COALESCE(group_name, 'Common') AS group_name
+         FROM class_teachers
+         WHERE teacher_id = ?
+         ORDER BY id DESC
+         LIMIT 1"
+    );
+
+    $assignmentStmt->execute([
+        $teacherId
+    ]);
+
+    $assignment =
+        $assignmentStmt->fetch(
+            PDO::FETCH_ASSOC
+        );
+
+    if (
+        !$assignment &&
+        $username !== ''
+    ) {
+        $legacyStmt =
+            $pdoResult->prepare(
+                "SELECT
+                    id,
+                    class_name,
+                    section_name,
+                    COALESCE(
+                        group_name,
+                        'Common'
+                    ) AS group_name
+                 FROM class_teachers
+                 WHERE
+                    CAST(
+                        teacher_id AS CHAR
+                    ) = ?
+                 ORDER BY id DESC
+                 LIMIT 1"
+            );
+
+        $legacyStmt->execute([
+            $username
+        ]);
+
+        $assignment =
+            $legacyStmt->fetch(
+                PDO::FETCH_ASSOC
+            );
+    }
+
+    if (!$assignment) {
+        throw new RuntimeException(
+            'আপনার নামে কোনো Class Teacher assignment পাওয়া যায়নি।'
+        );
+    }
+
+    $className =
+        trim(
+            (string)$assignment[
+                'class_name'
+            ]
+        );
+
+    $ownSection =
+        trim(
+            (string)$assignment[
+                'section_name'
+            ]
+        );
+
+    $groupName =
+        normalizeMeritGroup(
+            (string)(
+                $assignment['group_name']
+                ?? 'Common'
+            )
+        );
+
+    $sections = [$ownSection];
+    $scopeType = 'section';
+
+    $classNumber =
+        meritClassNumber($className);
+
+    if (
+        in_array(
+            $classNumber,
+            [9, 10],
+            true
+        ) &&
+        in_array(
+            $groupName,
+            ['Science', 'Commerce', 'Arts'],
+            true
+        ) &&
+        isMeritLeadSection(
+            $groupName,
+            $ownSection
+        )
+    ) {
+        $groupSections =
+            loadMeritActualSections(
+                $pdoResult,
+                $pdoAttendance,
+                $className,
+                $groupName,
+                true
+            );
+
+        if ($groupSections) {
+            $sections =
+                $groupSections;
+        }
+
+        $scopeType = 'group';
+    }
+
+    if (
+        $classNumber === 8 &&
+        normalizeMeritSection(
+            $ownSection
+        ) === 'A'
+    ) {
+        $classSections =
+            loadMeritActualSections(
+                $pdoResult,
+                $pdoAttendance,
+                $className
+            );
+
+        if ($classSections) {
+            $sections =
+                $classSections;
+        }
+
+        $scopeType = 'class';
+    }
+
+    return [
+        'class_name' => $className,
+        'own_section' => $ownSection,
+        'group_name' => $groupName,
+        'sections' => $sections,
+        'scope_type' => $scopeType,
+    ];
+}
+
+if (!$is_admin) {
+    try {
+        $teacher_scope = loadTeacherMeritScope(
+            $pdo_result,
+            $pdo_att,
+            $current_user_id,
+            $current_username
+        );
+    } catch (Throwable $e) {
+        error_log('Teacher merit scope: ' . $e->getMessage());
+        $teacher_scope_error = $e->getMessage();
+    }
+}
+
+/*
+ * Merit List access policy:
+ * 1. Admin সব Class/Section দেখতে পারবেন।
+ * 2. Non-admin user-এর class_teachers assignment থাকতে হবে।
+ * 3. শুধু subject_teachers assignment থাকলে access পাওয়া যাবে না।
+ * 4. Class Teacher-এর Class/Section scope server নিজে নির্ধারণ করবে।
+ */
+if (!$is_admin && !$teacher_scope) {
+    http_response_code(403);
+
+    include __DIR__ . '/header_teacher.php';
+    ?>
+    <div class="container mt-5 mb-5">
+        <div class="alert alert-danger text-center shadow">
+            <h4 class="fw-bold mb-3">
+                <i class="fas fa-user-lock"></i>
+                Merit List Access Denied
+            </h4>
+
+            <p class="mb-3">
+                এই system শুধু Admin এবং নিযুক্ত
+                Class Teacher ব্যবহার করতে পারবেন।
+            </p>
+
+            <p class="small mb-3">
+                Subject Teacher নিজের subject marks দিতে পারবেন,
+                কিন্তু Class Merit List দেখতে পারবেন না।
+            </p>
+
+            <a
+                href="teacher_dashboard.php"
+                class="btn btn-dark"
+            >
+                Dashboard-এ ফিরে যান
+            </a>
+        </div>
+    </div>
+    <?php
+    include __DIR__ . '/footer_teacher.php';
+    exit;
+}
+
+if ($is_admin) {
+    include __DIR__ . '/header.php';
+} else {
+    include __DIR__ . '/header_teacher.php';
+}
+
+// =======================================================================
+// রেজাল্ট প্রসেসিং ফাংশন
+// =======================================================================
+function processStudentResult($student_id, $exam_id, $prev_exam_id, $result_type, $pdo_result) {
+    
+    $marks = [];
+
+    if ($result_type == 'grand_final' && !empty($prev_exam_id)) {
+        // ১. গ্র্যান্ড ফাইনাল লজিক
+        $sql = "SELECT m.*, 
+                s.subject_name, s.full_mark,
+                s.wr_pass, s.mcq_pass, s.prac_pass, s.is_combined_pass 
+                FROM marks m 
+                JOIN subjects s ON m.subject_id = s.id 
+                WHERE m.student_id = ? AND m.exam_id IN (?, ?)";
+        
+        $stmt = $pdo_result->prepare($sql);
+        $stmt->execute([$student_id, $exam_id, $prev_exam_id]);
+        $raw_marks = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+        // মার্কস মার্জ করা
+        $merged_marks = [];
+        foreach ($raw_marks as $row) {
+            $sub_id = $row['subject_id'];
+            
+            if (!isset($merged_marks[$sub_id])) {
+                $merged_marks[$sub_id] = $row;
+                $merged_marks[$sub_id]['written_mark'] = 0;
+                $merged_marks[$sub_id]['mcq_mark'] = 0;
+                $merged_marks[$sub_id]['practical_mark'] = 0;
+                $merged_marks[$sub_id]['total_mark'] = 0;
+                $merged_marks[$sub_id]['full_mark'] = 0;
+                $merged_marks[$sub_id]['wr_pass'] = 0;
+                $merged_marks[$sub_id]['mcq_pass'] = 0;
+                $merged_marks[$sub_id]['prac_pass'] = 0;
+            }
+
+            $merged_marks[$sub_id]['written_mark'] += $row['written_mark'];
+            $merged_marks[$sub_id]['mcq_mark'] += $row['mcq_mark'];
+            $merged_marks[$sub_id]['practical_mark'] += $row['practical_mark'];
+            $merged_marks[$sub_id]['total_mark'] += $row['total_mark'];
+            $merged_marks[$sub_id]['full_mark'] += $row['full_mark'];
+            $merged_marks[$sub_id]['wr_pass'] += $row['wr_pass'];
+            $merged_marks[$sub_id]['mcq_pass'] += $row['mcq_pass'];
+            $merged_marks[$sub_id]['prac_pass'] += $row['prac_pass'];
+        }
+        $marks = array_values($merged_marks);
+
+    } else {
+        // ২. সিঙ্গেল রেজাল্ট লজিক
+        $sql = "SELECT m.*, 
+                s.subject_name, s.full_mark,
+                s.wr_pass, s.mcq_pass, s.prac_pass, s.is_combined_pass 
+                FROM marks m 
+                JOIN subjects s ON m.subject_id = s.id 
+                WHERE m.student_id = ? AND m.exam_id = ?";
+        $stmt = $pdo_result->prepare($sql);
+        $stmt->execute([$student_id, $exam_id]);
+        $marks = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    if (empty($marks)) return null;
+
+    $total_gp = 0;
+    $total_marks = 0;
+    $failed_subjects = 0;
+    $fail_subject_names = [];
+
+    // ৩. গ্রেড ক্যালকুলেশন
+    foreach ($marks as $key => $m) {
+        $final_grade = 'F'; $final_gp = 0.00; $is_comp_fail = false;
+        $is_combined = isset($m['is_combined_pass']) ? (int)$m['is_combined_pass'] : 0;
+
+        if ($is_combined == 1) {
+            $total_pass = $m['wr_pass'] + $m['mcq_pass'] + $m['prac_pass'];
+            if ($m['total_mark'] < $total_pass) $is_comp_fail = true;
+        } else {
+            if ($m['wr_pass'] > 0 && $m['written_mark'] < $m['wr_pass']) $is_comp_fail = true;
+            if ($m['mcq_pass'] > 0 && $m['mcq_mark'] < $m['mcq_pass']) $is_comp_fail = true;
+            if ($m['prac_pass'] > 0 && $m['practical_mark'] < $m['prac_pass']) $is_comp_fail = true;
+        }
+
+        if (!$is_comp_fail && $m['full_mark'] > 0) {
+            $pct = ($m['total_mark'] / $m['full_mark']) * 100;
+            $stmt_g = $pdo_result->prepare("SELECT * FROM grading_system WHERE :p BETWEEN min_mark AND max_mark LIMIT 1");
+            $stmt_g->execute([':p' => round($pct)]);
+            $res = $stmt_g->fetch(PDO::FETCH_ASSOC);
+            if ($res) { $final_grade = $res['letter_grade']; $final_gp = $res['grade_point']; }
+        }
+        $marks[$key]['letter_grade'] = $final_grade;
+        $marks[$key]['grade_point'] = $final_gp;
+    }
+
+    // ৪. মার্জ লজিক (Bangla/English)
+    $merge_rules = [
+        'Bangla' => ['Bangla-1st', 'Bangla-1st paper', 'Bangla -2nd', 'Bangla-2nd'], 
+        'English' => ['English-1st', 'English-2nd']
+    ];
+
+    foreach ($merge_rules as $grp => $subs) {
+        $idx = []; $tot = 0; $cnt = 0;
+        $pass_target = ($result_type == 'grand_final') ? 100 : 50;
+
+        foreach ($marks as $k => $v) {
+            if (in_array(trim($v['subject_name']), $subs)) { $idx[] = $k; $tot += $v['total_mark']; $cnt++; }
+        }
+        if ($cnt == 2 && $tot >= $pass_target) {
+            foreach ($idx as $i) {
+                if ($marks[$i]['letter_grade'] == 'F') { 
+                    $marks[$i]['letter_grade'] = 'D'; $marks[$i]['grade_point'] = 1.00; 
+                }
+            }
+        }
+    }
+
+    // ৫. সামারি
+    foreach ($marks as $m) {
+        $total_gp += $m['grade_point'];
+        $total_marks += $m['total_mark'];
+        if ($m['letter_grade'] == 'F') {
+            $failed_subjects++;
+            $fail_subject_names[] = $m['subject_name'];
+        }
+    }
+
+    $count = count($marks);
+    $gpa = ($count > 0) ? $total_gp / $count : 0;
+    
+    if ($failed_subjects > 0) {
+        $gpa = 0.00; $grade = 'F';
+    } else {
+        if ($gpa >= 5) $grade = 'A+';
+        elseif ($gpa >= 4) $grade = 'A';
+        elseif ($gpa >= 3.5) $grade = 'A-';
+        elseif ($gpa >= 3) $grade = 'B';
+        elseif ($gpa >= 2) $grade = 'C';
+        elseif ($gpa >= 1) $grade = 'D';
+        else $grade = 'F';
+    }
+
+    return [
+        'total_mark' => $total_marks,
+        'gpa' => number_format($gpa, 2),
+        'grade' => $grade,
+        'fail_count' => $failed_subjects,
+        'fail_subjects' => $fail_subject_names
+    ];
+}
+?>
+
+<div class="container-fluid mt-4">
+    <h3 class="text-center text-primary mb-4"><i class="fas fa-list-ol"></i> মেধা তালিকা ও ফলাফল বিশ্লেষণ</h3>
+
+    <style>
+        /* সাধারণ ট্যাবের স্টাইল (কালো লেখা) */
+        .nav-tabs .nav-link {
+            color: #333 !important; /* গাঢ় কালো */
+            background-color: #f1f3f5; /* হালকা ধূসর ব্যাকগ্রাউন্ড */
+            border: 1px solid #ddd;
+            margin-right: 5px;
+            font-weight: 600;
+        }
+
+        /* অ্যাক্টিভ ট্যাবের স্টাইল (নীল ব্যাকগ্রাউন্ড, সাদা লেখা) */
+        .nav-tabs .nav-link.active {
+            background-color: #0d6efd !important; /* নীল */
+            color: white !important; /* সাদা */
+            border-color: #0d6efd;
+        }
+
+        /* হোভার করলে */
+        .nav-tabs .nav-link:hover {
+            background-color: #e9ecef;
+            color: #000 !important;
+        }
+        
+        .tab-content { padding: 20px 0; }
+    </style>
+
+    <?php if ($is_admin): ?>
+    <div class="card shadow mb-4 no-print">
+        <div class="card-body">
+            <form method="POST" class="row g-3 align-items-end">
+                
+                <div class="col-md-2">
+                    <label class="fw-bold text-primary">ফলাফলের ধরন</label>
+                    <select name="result_type" class="form-control" onchange="toggleHalfYearly(this.value)">
+                        <option value="single">Single Exam</option>
+                        <option value="grand_final">Grand Final</option>
+                    </select>
+                </div>
+
+                <div class="col-md-2">
+                    <label class="fw-bold">বর্তমান পরীক্ষা</label>
+                    <select name="exam_id" class="form-control" required>
+                        <option value="">Select Exam</option>
+                        <?php
+                        $exams = $pdo_result->query("SELECT * FROM exams ORDER BY id DESC")->fetchAll();
+                        foreach($exams as $ex) echo "<option value='{$ex['id']}'>{$ex['exam_name']} ({$ex['session_year']})</option>";
+                        ?>
+                    </select>
+                </div>
+
+                <div class="col-md-2" id="halfYearlyDiv" style="display:none;">
+                    <label class="fw-bold text-danger">পূর্বের পরীক্ষা</label>
+                    <select name="prev_exam_id" id="prev_exam_id" class="form-control">
+                        <option value="">Select Half Yearly</option>
+                        <?php foreach($exams as $ex) echo "<option value='{$ex['id']}'>{$ex['exam_name']}</option>"; ?>
+                    </select>
+                </div>
+
+                <div class="col-md-2">
+                    <label class="fw-bold">ক্লাস</label>
+                    <select name="class" class="form-control" required>
+                        <option value="">Select Class</option>
+                        <?php
+                        $cls = $pdo_att->query("SELECT DISTINCT class FROM students")->fetchAll();
+                        foreach($cls as $c) echo "<option value='{$c['class']}'>{$c['class']}</option>";
+                        ?>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <label class="fw-bold">সেকশন</label>
+                    <select name="section" class="form-control" required>
+                        <option value="">Select Section</option>
+                        <?php
+                        $sec = $pdo_att->query("SELECT DISTINCT section FROM students")->fetchAll();
+                        foreach($sec as $s) echo "<option value='{$s['section']}'>{$s['section']}</option>";
+                        ?>
+                    </select>
+                </div>
+                <div class="col-md-2">
+                    <button type="submit" name="show_list" class="btn btn-primary w-100 fw-bold">
+                        <i class="fas fa-search"></i> তালিকা দেখুন
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+    <?php elseif ($teacher_scope_error !== ''): ?>
+        <div class="alert alert-danger text-center fw-bold">
+            <?= meritE($teacher_scope_error) ?>
+        </div>
+    <?php elseif ($teacher_scope): ?>
+        <div class="alert alert-info text-center fw-bold no-print">
+            Class: <?= meritE($teacher_scope['class_name']) ?>
+
+            <?php if ($teacher_scope['scope_type'] === 'group'): ?>
+                | Group: <?= meritE($teacher_scope['group_name']) ?>
+                | Sections:
+                <?= meritE(implode(', ', $teacher_scope['sections'])) ?>
+
+            <?php elseif ($teacher_scope['scope_type'] === 'class'): ?>
+                | Lead Section:
+                <?= meritE($teacher_scope['own_section']) ?>
+                | Sections:
+                <?= meritE(implode(', ', $teacher_scope['sections'])) ?>
+
+            <?php else: ?>
+                | Section: <?= meritE($teacher_scope['own_section']) ?>
+            <?php endif; ?>
+        </div>
+    <?php endif; ?>
+
+    <?php
+    if(isset($_POST['show_list'])) {
+        $exam_id = (int) ($_POST['exam_id'] ?? 0);
+        $prev_exam_id = !empty($_POST['prev_exam_id'])
+            ? (int) $_POST['prev_exam_id']
+            : null;
+
+        $result_type = (
+            ($_POST['result_type'] ?? 'single') === 'grand_final'
+        ) ? 'grand_final' : 'single';
+
+        $students = [];
+        $processed_data = [];
+        $scope_text = '';
+
+        if ($exam_id < 1) {
+            echo "<div class='alert alert-danger text-center'>
+                    সঠিক পরীক্ষা নির্বাচন করুন।
+                  </div>";
+        } elseif (!$is_admin && !$teacher_scope) {
+            echo "<div class='alert alert-danger text-center'>
+                    Class Teacher permission পাওয়া যায়নি।
+                  </div>";
+        } else {
+            if ($is_admin) {
+                $class = trim((string) ($_POST['class'] ?? ''));
+                $sections = [
+                    trim((string) ($_POST['section'] ?? ''))
+                ];
+                $scope_text =
+                    'Section: ' . ($sections[0] ?? '');
+            } else {
+                $class = $teacher_scope['class_name'];
+                $sections = $teacher_scope['sections'];
+
+                if ($teacher_scope['scope_type'] === 'group') {
+                    $scope_text =
+                        'Group: ' .
+                        $teacher_scope['group_name'] .
+                        ' | Sections: ' .
+                        implode(', ', $sections);
+
+                } elseif (
+                    $teacher_scope['scope_type'] === 'class'
+                ) {
+                    $scope_text =
+                        'Lead Section: ' .
+                        $teacher_scope['own_section'] .
+                        ' | Sections: ' .
+                        implode(', ', $sections);
+
+                } else {
+                    $scope_text =
+                        'Section: ' .
+                        $teacher_scope['own_section'];
+                }
+            }
+
+            $sections = array_values(array_unique(array_filter(
+                array_map('trim', $sections),
+                static fn($value) => $value !== ''
+            )));
+
+            if ($class !== '' && $sections) {
+                $sectionPlaceholders = implode(
+                    ',',
+                    array_fill(0, count($sections), '?')
+                );
+
+                $studentSql = "
+                    SELECT *
+                    FROM students
+                    WHERE
+                        TRIM(
+                            CAST(class AS CHAR)
+                        ) = TRIM(?)
+                        AND
+                        TRIM(
+                            CAST(section AS CHAR)
+                        ) IN ($sectionPlaceholders)
+                    ORDER BY
+                        section ASC,
+                        CAST(
+                            roll_number AS UNSIGNED
+                        ) ASC,
+                        roll_number ASC
+                ";
+
+                $stmt = $pdo_att->prepare($studentSql);
+                $stmt->execute(array_merge([$class], $sections));
+                $students = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            }
+
+        $processed_data = [];
+
+        foreach($students as $stu) {
+            $res = processStudentResult($stu['id'], $exam_id, $prev_exam_id, $result_type, $pdo_result);
+            if($res) {
+                $stu['result'] = $res;
+                $processed_data[] = $stu;
+            }
+        }
+
+        if(!empty($processed_data)) {
+            // GPA Sorting
+            $gpa_merit = $processed_data;
+            usort($gpa_merit, function($a, $b) {
+                if ($a['result']['gpa'] == $b['result']['gpa']) {
+                    return $b['result']['total_mark'] <=> $a['result']['total_mark']; 
+                }
+                return $b['result']['gpa'] <=> $a['result']['gpa'];
+            });
+
+            // Mark Sorting
+            $mark_merit = $processed_data;
+            usort($mark_merit, function($a, $b) {
+                return $b['result']['total_mark'] <=> $a['result']['total_mark'];
+            });
+
+            // Fail Analysis
+            $fail_analysis = [];
+            for($i=1; $i<=8; $i++) $fail_analysis[$i] = [];
+            $pass_list = [];
+            $fail_list_all = [];
+
+            foreach($processed_data as $stu) {
+                $fc = $stu['result']['fail_count'];
+                if($fc == 0) {
+                    $pass_list[] = $stu;
+                } else {
+                    $fail_list_all[] = $stu;
+                    if($fc <= 8) $fail_analysis[$fc][] = $stu;
+                }
+            }
+            ?>
+
+            <div class="alert alert-info text-center fw-bold">
+                <?php echo ($result_type == 'grand_final') ? 'চূড়ান্ত ফলাফল (Grand Final)' : 'সাধারণ ফলাফল (Single Exam)'; ?>
+                - Class: <?= meritE($class) ?>
+                | <?= meritE($scope_text) ?>
+            </div>
+
+            <ul class="nav nav-tabs no-print" id="myTab" role="tablist">
+                <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#gpaMerit">
+                    <i class="fas fa-trophy text-warning"></i> মেধা তালিকা (GPA)</button>
+                </li>
+                <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#markMerit">
+                    <i class="fas fa-chart-bar text-info"></i> মেধা তালিকা (Number)</button>
+                </li>
+                <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#passFail">
+                    <i class="fas fa-check-circle text-success"></i> পাস/ফেল তালিকা</button>
+                </li>
+                <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#failAnalysis">
+                    <i class="fas fa-exclamation-triangle text-danger"></i> বিষয়ভিত্তিক ফেল</button>
+                </li>
+            </ul>
+
+            <div class="tab-content mt-3" id="myTabContent">
+                
+                <div class="tab-pane fade show active" id="gpaMerit">
+                    <div class="card shadow">
+                        <div class="card-header bg-success text-white"><h5>মেধা তালিকা (GPA ভিত্তিক)</h5></div>
+                        <div class="card-body">
+                            <table class="table table-bordered table-striped text-center">
+                                <thead class="table-dark"><tr><th>Rank</th><th>ID</th><th>Section</th><th>Roll</th><th>Name</th><th>GPA</th><th>Total Mark</th><th>Grade</th></tr></thead>
+                                <tbody>
+                                    <?php 
+                                    $rank = 1;
+                                    foreach($gpa_merit as $s): ?>
+                                    <tr class="<?php echo ($s['result']['fail_count']>0)?'table-danger':''; ?>">
+                                        <td><?php echo $rank++; ?></td>
+                                        <td><?php echo $s['id']; ?></td>
+                                        <td><?= meritE($s['section']) ?></td>
+                                        <td><?php echo $s['roll_number']; ?></td>
+                                        <td class="text-start"><?php echo $s['name']; ?></td>
+                                        <td class="fw-bold"><?php echo $s['result']['gpa']; ?></td>
+                                        <td><?php echo $s['result']['total_mark']; ?></td>
+                                        <td><?php echo $s['result']['grade']; ?></td>
+                                    </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="tab-pane fade" id="markMerit">
+                    <div class="card shadow">
+                        <div class="card-header bg-info text-white"><h5>মেধা তালিকা (মোট নম্বর ভিত্তিক)</h5></div>
+                        <div class="card-body">
+                            <table class="table table-bordered table-striped text-center">
+                                <thead class="table-dark"><tr><th>Rank</th><th>ID</th><th>Section</th><th>Roll</th><th>Name</th><th>Total Mark</th><th>GPA</th></tr></thead>
+                                <tbody>
+                                    <?php 
+                                    $rank = 1;
+                                    foreach($mark_merit as $s): ?>
+                                    <tr>
+                                        <td><?php echo $rank++; ?></td>
+                                        <td><?php echo $s['id']; ?></td>
+                                        <td><?= meritE($s['section']) ?></td>
+                                        <td><?php echo $s['roll_number']; ?></td>
+                                        <td class="text-start"><?php echo $s['name']; ?></td>
+                                        <td class="fw-bold fs-5"><?php echo $s['result']['total_mark']; ?></td>
+                                        <td><?php echo $s['result']['gpa']; ?></td>
+                                    </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="tab-pane fade" id="passFail">
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="card shadow mb-3">
+                                <div class="card-header bg-success text-white">কৃতকার্য (<?php echo count($pass_list); ?>)</div>
+                                <div class="card-body p-0">
+                                    <table class="table table-sm table-hover mb-0">
+                                        <thead><tr><th>Section</th><th>Roll</th><th>Name</th><th>GPA</th></tr></thead>
+                                        <tbody>
+                                            <?php foreach($pass_list as $s): ?>
+                                                <tr><td><?= meritE($s['section']) ?></td><td><?php echo $s['roll_number']; ?></td><td><?php echo $s['name']; ?></td><td><?php echo $s['result']['gpa']; ?></td></tr>
+                                            <?php endforeach; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="card shadow mb-3">
+                                <div class="card-header bg-danger text-white">অকৃতকার্য (<?php echo count($fail_list_all); ?>)</div>
+                                <div class="card-body p-0">
+                                    <table class="table table-sm table-hover mb-0">
+                                        <thead><tr><th>Section</th><th>Roll</th><th>Name</th><th>Fail Sub</th></tr></thead>
+                                        <tbody>
+                                            <?php foreach($fail_list_all as $s): ?>
+                                                <tr><td><?= meritE($s['section']) ?></td><td><?php echo $s['roll_number']; ?></td><td><?php echo $s['name']; ?></td><td><span class="badge bg-danger"><?php echo $s['result']['fail_count']; ?></span></td></tr>
+                                            <?php endforeach; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="tab-pane fade" id="failAnalysis">
+                    <div class="accordion" id="accordionFail">
+                        <?php for($i=1; $i<=8; $i++): 
+                            $count = count($fail_analysis[$i]);
+                            if($count > 0): ?>
+                        <div class="accordion-item">
+                            <h2 class="accordion-header">
+                                <button class="accordion-button collapsed fw-bold text-danger" type="button" data-bs-toggle="collapse" data-bs-target="#collapse<?php echo $i; ?>">
+                                    <?php echo convertBangla($i); ?> বিষয়ে অকৃতকার্য শিক্ষার্থী (<?php echo $count; ?> জন)
+                                </button>
+                            </h2>
+                            <div id="collapse<?php echo $i; ?>" class="accordion-collapse collapse" data-bs-parent="#accordionFail">
+                                <div class="accordion-body">
+                                    <table class="table table-bordered text-center">
+                                        <thead class="table-light"><tr><th>ID</th><th>Section</th><th>Roll</th><th>Name</th><th>Failed Subjects</th></tr></thead>
+                                        <tbody>
+                                            <?php foreach($fail_analysis[$i] as $s): ?>
+                                                <tr>
+                                                    <td><?php echo $s['id']; ?></td>
+                                                    <td><?= meritE($s['section']) ?></td>
+                                                    <td><?php echo $s['roll_number']; ?></td>
+                                                    <td class="text-start"><?php echo $s['name']; ?></td>
+                                                    <td class="text-danger small text-start"><?php echo implode(', ', $s['result']['fail_subjects']); ?></td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                        <?php endif; endfor; ?>
+                    </div>
+                </div>
+
+            </div>
+            
+            <div class="text-center my-5 no-print">
+                <button onclick="window.print()" class="btn btn-dark"><i class="fas fa-print"></i> Print All Lists</button>
+            </div>
+
+            <?php
+        } else {
+            echo "<div class='alert alert-warning text-center mt-4'>কোনো ফলাফল পাওয়া যায়নি!</div>";
+        }
+            }
+    
+    }
+
+    function convertBangla($number){
+        $eng = array('1','2','3','4','5','6','7','8');
+        $ban = array('১','২','৩','৪','৫','৬','৭','৮');
+        return str_replace($eng, $ban, $number);
+    }
+    ?>
+</div>
+
+<script>
+    function toggleHalfYearly(val) {
+        if(val === 'grand_final') {
+            document.getElementById('halfYearlyDiv').style.display = 'block';
+            document.getElementById('prev_exam_id').setAttribute('required', 'required');
+        } else {
+            document.getElementById('halfYearlyDiv').style.display = 'none';
+            document.getElementById('prev_exam_id').removeAttribute('required');
+        }
+    }
+</script>
+
+<?php
+if ($is_admin) {
+    include __DIR__ . '/footer.php';
+} else {
+    include __DIR__ . '/footer_teacher.php';
+}
+?>

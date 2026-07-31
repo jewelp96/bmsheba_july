@@ -1,0 +1,56 @@
+# ===================================================
+# ✅ School Admission Security & Directory Protection
+# ===================================================
+
+# Disable directory browsing
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+RewriteEngine On
+
+# If project is in subfolder (like http://localhost/school-admission/)
+RewriteBase /school-admission/
+
+# -------------------------------------------------
+# Allow login pages explicitly
+# -------------------------------------------------
+RewriteCond %{REQUEST_URI} ^/school-admission/admin/login\.php$ [OR]
+RewriteCond %{REQUEST_URI} ^/school-admission/teacher_login\.php$ [OR]
+RewriteCond %{REQUEST_URI} ^/school-admission/user_login\.php$
+RewriteRule ^ - [L]
+
+# -------------------------------------------------
+# Protect sensitive folders (deny access)
+# -------------------------------------------------
+RewriteRule ^(config|includes|functions)/ - [F,L]
+
+# -------------------------------------------------
+# Protect uploads except specific subfolders (optional)
+# -------------------------------------------------
+RewriteCond %{REQUEST_URI} ^/school-admission/uploads/(photos|documents)/ [NC]
+RewriteRule ^ - [L]
+RewriteRule ^uploads/ - [F,L]
+</IfModule>
+
+# -------------------------------------------------
+# Deny access to hidden files (.env, .htaccess, etc.)
+# -------------------------------------------------
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+
+# -------------------------------------------------
+# Custom 403 page (optional)
+# -------------------------------------------------
+ErrorDocument 403 /school-admission/public/403.html
+
+# -------------------------------------------------
+# Custom 404 page (optional)
+# -------------------------------------------------
+ErrorDocument 404 /school-admission/public/404.html
+# -------------------------------------------------
+# Custom 505 page (optional)
+# -------------------------------------------------
+ErrorDocument 404 /school-admission/public/404.html
+ErrorDocument 404 /404.php
+ErrorDocument 500 /500.php
