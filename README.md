@@ -1,680 +1,976 @@
-School Management System
+# BM UNION SCHOOL & COLLEGE — RESULT SYSTEM
 
-A modular, web-based School Management System developed with PHP and MySQL for managing academic results, attendance, admissions, finance, communication, teachers, students, and administrative operations.
+## NEW CHAT MASTER TRANSFER SUMMARY
 
-The project is designed for real school workflows and supports separate databases for different modules. It runs locally with XAMPP and can be deployed on cPanel shared hosting.
+আমি একটি PHP/MySQL ভিত্তিক **School Result Management System** নিয়ে কাজ করছি। এই summary-কে নতুন chat-এর **project context / source of truth** হিসেবে ধরবে। কোনো পুরোনো rule নিজের থেকে guess করবে না। আমি current PHP file upload করলে সেই file-টাই final base হিসেবে ব্যবহার করবে।
 
-Overview
+---
 
-This application provides a centralized platform for school administration while keeping major services modular.
+## 1. Project Environment
 
-Main modules include:
+### Localhost
 
-Result Management
+```text
+http://localhost/bmsheba/result_system/
+```
 
-Attendance Management
+সাধারণ project path:
 
-Admission Management
+```text
+C:\xampp\htdocs\bmsheba\result_system\
+```
 
-Finance and Accounts
+### Live / cPanel
 
-SMS and Communication
+```text
+https://bmsheba.bmusc.edu.bd/bmsheba/result_system/
+```
 
-Teacher Management
+cPanel path:
 
-Student Management
+```text
+public_html/bmsheba/result_system/
+```
 
-Authentication and User Profiles
-
-Administrative Dashboard
-
-Main Features
-
-Result Management
-
-Exam creation and configuration
-
-Subject setup by class and group
-
-Class teacher and subject teacher assignment
-
-Written, MCQ, and practical marks entry
-
-Automatic total calculation
-
-Absent entry using A
-
-Subject-wise pass-mark validation
-
-Combined Bangla and English paper calculation
-
-Optional or fourth-subject setup
-
-Optional-subject bonus calculation
-
-Group-wise subject filtering
-
-Class-specific ICT mark-entry rules
-
-Individual and bulk marks entry
-
-Section-wise result deadlines
-
-Global marks-entry locking
-
-Result analysis and fail-list generation
-
-Marksheet and Reports
-
-Professional printable marksheets
-
-GPA, grade point, letter grade, total marks, and position
-
-Separate Class 6–8 and Class 9–10 result rules
-
-Optional-subject bonus display
-
-Absent-subject failure handling
-
-Class teacher, guardian, and headmaster signatures
-
-Multi-page marksheet printing
-
-Tabulation sheets
-
-Group-wise tabulation
-
-Merit lists
-
-Combined-section merit ranking
-
-Pass and fail reports
-
-A4 print-friendly layouts
-
-Teacher Dashboard
-
-Separate teacher dashboard
-
-Class teacher marks-entry panel
-
-Subject teacher marks-entry panel
-
-Class-, section-, and group-based permissions
-
-Lead-section merit-list permissions
-
-Server-side authorization
-
-Responsive mobile marks-entry tables
-
-Profile management
-
-Login ID and password change
-
-Forgot-password support
-
-Administrator Dashboard
-
-Teacher creation and management
-
-Teacher assignment management
-
-Exam, subject, and grading setup
-
-Optional-subject setup
-
-Result-control panel
-
-Global and section-wise mark locking
-
-Teacher notice management
-
-Activity logs
-
-Full merit-list access
-
-SMS gateway configuration
-
-Test SMS sending
-
-Notice System
-
-Add, edit, activate, deactivate, and delete notices
-
-Scrolling notice bar on teacher dashboards
-
-Notice start and expiry dates
-
-Notice priority
-
-Responsive display
-
-Authentication and Password Recovery
-
-Secure login
-
-Role-based access
-
-Teacher profile
-
-Login ID update
-
-Password update
-
-Forgot-password workflow
-
-Email or mobile reset
-
-Time-limited OTP
-
-Registered mobile validation
-
-SMS-based OTP delivery
-
-SMS Gateway
-
-Automas SMS API integration
-
-API URL, API key, and sender ID configuration
-
-Encrypted API-key storage
-
-Single and bulk SMS
-
-ASCII and Unicode messages
-
-Long-message detection
-
-SMS response logs
-
-Status-code handling
-
-Password-reset OTP delivery
-
-Administrator test panel
-
-Technology Stack
-
-Backend
-
-PHP
-
-PDO
-
-MySQL / MariaDB
-
-Session-based authentication
-
-Prepared statements
-
-cURL
-
-OpenSSL
-
-Frontend
-
-HTML5
-
-CSS3
-
-Bootstrap
-
-JavaScript
-
-jQuery
-
-AJAX
-
-Font Awesome
-
-Responsive CSS
-
-Print-specific CSS
-
-Development and Deployment
-
-XAMPP
-
-Apache
-
-phpMyAdmin
-
-cPanel
-
-Shared Linux hosting
-
-Git
-
-GitHub
-
-Architecture
-
-The project uses a modular, multi-database architecture.
-
-school_result_db  -> Exams, subjects, marks, grades, assignments
-attendance        -> Students, attendance, classes, sections
-sms_sender        -> SMS-related data
-finance           -> Finance and payment data
-admission         -> Admission data
-
-Database names may include a cPanel prefix in production.
+### Database
 
 Local:
-school_result_db
-attendance
 
-cPanel:
-cpanelprefix_school_result_db
-cpanelprefix_attendance
+```text
+Result DB     = school_result_db
+Attendance DB = attendance
+```
 
-Database connections are managed through a central configuration file.
+Live:
 
-Important Academic Rules
+```text
+Result DB     = mytkxyz1_school_result_db
+Attendance DB = mytkxyz1_attendance
+```
 
-ICT Marks Entry
+Code-এ host অনুযায়ী DB switch করা হয়।
 
-Class 6–8 ICT:
-Written (combined MCQ + Written)
-Practical
-Total
+---
 
-Class 9–10 ICT:
-MCQ
-Practical
-Total
+# 2. Important Main Files
 
-Other Subjects:
-Written
-MCQ
-Practical
-Total
+```text
+result_system/view_marksheet_print.php
+result_system/view_marksheet_print_junior.php
+result_system/view_marksheet_print_senior.php
+result_system/view_result.php
+result_system/class_merit_list.php
+result_system/result_overview.php
+result_system/set_optional_subject.php
+result_system/mark_entry.php
+result_system/mark_entry_subject.php
+result_system/db_config.php
+```
 
-Optional Subjects
+কোনো modification করার আগে আমি যে **current file upload করব সেটাকে base** ধরবে।
 
-Science:
-Higher Mathematics or Biology
+---
+
+# 3. Class 6–8 Marksheet Final Rules
+
+Class:
+
+```text
+6
+7
+8
+```
+
+### Bangla Combined
+
+```text
+BANGLA-I + BANGLA-II
+```
+
+একটি combined subject হিসেবে GPA/Pass-Fail হবে।
+
+Paper আলাদাভাবে final fail হবে না।
+
+### English Combined
+
+```text
+ENGLISH-I + ENGLISH-II
+```
+
+একটি combined subject হিসেবে GPA/Pass-Fail হবে।
+
+### GPA
+
+Class 6–8:
+
+```text
+Final GPA = Total GP ÷ 7
+```
+
+Maximum:
+
+```text
+5.00
+```
+
+### Extra Subjects
+
+Junior marksheet-এ:
+
+```text
+Physical Education
+Agriculture / Agriculture related extra subject
+```
+
+configured extra subject হলে:
+
+```text
+Final Total-এ যোগ হবে না
+GPA-তে যোগ হবে না
+Fail condition-এ ধরা হবে না
+```
+
+Extra Subject আলাদা table-এ দেখাবে।
+
+### Position
+
+Pass student-এর Position GPA ভিত্তিক।
+
+```text
+Higher GPA = better Position
+Same GPA = Same Position
+Total Mark position-এর জন্য ব্যবহার হবে না
+```
+
+Final LG `F` হলে:
+
+```text
+Position = Fail
+```
+
+---
+
+# 4. Class 9–10 Group Detection
+
+Section থেকেই group FIRST determine করতে হবে।
+
+### Science
+
+```text
+SC-A1
+SC-A2
+S.C-A1
+S.C-A2
+```
+
+=> Science
+
+### Business Studies / Commerce
+
+```text
+B.S-A
+B.S-B
+B.S-C
+BS-A
+BS-B
+BS-C
+```
+
+=> Commerce / B.S
+
+### Humanities
+
+```text
+Hum-A
+Humanities
+Arts related section
+```
+
+=> Arts / Humanities
+
+Marks দেখে group guess করা primary method হবে না।
+
+---
+
+# 5. Class 9–10 Common Subjects
+
+সব group-এর common subject:
+
+```text
+BANGLA-I
+BANGLA-II
+ENGLISH-I
+ENGLISH-II
+MATHEMATICS
+ICT
+RELIGION
+PHYSICAL EDUCATION & HEALTH
+CAREER EDUCATION
+```
+
+---
+
+# 6. Science Subjects
+
+Science section:
+
+```text
+BGS
+HIGHER MATH
+BIOLOGY
+CHEMISTRY
+PHYSICS
+```
+
+Optional হতে পারে:
+
+```text
+Higher Math
+অথবা
+Biology
+```
+
+দুটো একসাথে Optional হবে না।
+
+---
+
+# 7. Commerce / Business Studies Subjects
 
 Commerce:
-Agriculture Studies
 
-Arts / Humanities:
-Agriculture Studies
+```text
+SCIENCE
+ACCOUNTING
+BUSINESS ENTREPRENEURSHIP
+FINANCE & BANKING
+AGRI STUDIES / AGRICULTURE
+```
 
-Merit-List Permissions
+Commerce-এ:
 
-Administrator:
-Can view every class and section.
+```text
+AGRI STUDIES
+```
 
-Class Teacher:
-Can view the assigned class and authorized section scope.
+Optional subject হতে পারে।
 
-Lead Teachers:
-SC-A1 -> Authorized Science sections
-B.S-A -> Authorized Commerce sections
-Hum-A -> Authorized Arts/Humanities sections
-Class 8 Section A -> Authorized Class 8 sections
+Agri optional হলেও **MAIN subject table-এই থাকবে**।
 
-Subject Teacher:
-Cannot access a class merit list unless also assigned as a class teacher.
+Extra Subject table-এ যাবে না।
 
-Simplified Project Structure
+---
 
-project-root/
-├── result_system/
-│   ├── admin_dashboard.php
-│   ├── teacher_dashboard.php
-│   ├── login.php
-│   ├── profile.php
-│   ├── forgot_password.php
-│   ├── reset_password.php
-│   ├── db_config.php
-│   ├── mark_entry.php
-│   ├── mark_entry_class_teacher.php
-│   ├── mark_entry_subject.php
-│   ├── view_marksheet_print.php
-│   ├── view_marksheet_print_junior.php
-│   ├── view_marksheet_print_senior.php
-│   ├── print_tabulation_ct.php
-│   ├── class_merit_list.php
-│   ├── print_merit_list_ct.php
-│   ├── result_analysis.php
-│   ├── result_control.php
-│   ├── set_optional_subject.php
-│   ├── manage_notices.php
-│   ├── teacher_notice_bar.php
-│   ├── sms_gateway.php
-│   ├── sms_gateway_helper.php
-│   └── password_reset_sender.php
-├── database/
-│   └── SQL files
-└── README.md
+# 8. Humanities Subjects
 
-The actual structure may vary depending on module separation and deployment.
+Humanities:
 
-Installation
+```text
+SCIENCE
+CIVICS
+GEOGRAPHY
+HISTORY
+AGRI STUDIES / AGRICULTURE
+```
 
-Requirements
+Agri optional হলেও MAIN table-এ থাকবে।
 
-PHP 7.4 or later
+---
 
-MySQL or MariaDB
+# 9. Senior Extra Subjects
 
-Apache or a compatible web server
+Class 9–10-এ শুধু:
 
-PDO MySQL extension
+```text
+PHYSICAL EDUCATION & HEALTH
+CAREER EDUCATION
+```
 
-cURL extension
+Extra Subject।
 
-OpenSSL extension
+এগুলো:
 
-mbstring extension
+```text
+Final Total থেকে বাদ
+GPA থেকে বাদ
+Fail condition থেকে বাদ
+```
 
-A modern web browser
+Marksheet-এর নিচে Extra Subject table-এ দেখাবে।
 
-Local Setup with XAMPP
+বর্তমান desired order:
 
-Clone or download the repository.
+```text
+TOTAL RESULT
+↓
+EXTRA SUBJECT
+↓
+POSITION / COMMENT
+```
 
-git clone https://github.com/your-username/your-repository.git
+---
 
-Copy the project to:
+# 10. Optional / 4th Subject Source of Truth
 
-C:\xampp\htdocs\your-project\
+সবচেয়ে গুরুত্বপূর্ণ rule:
 
-Start Apache and MySQL.
+```text
+students.optional_subject_id
+```
 
-Open phpMyAdmin:
+Optional subject নির্ধারণের **source of truth**।
 
-http://localhost/phpmyadmin
+Science হলেই Higher Math automatic optional করা যাবে না।
 
-Create the required databases.
+---
 
-Import the corresponding SQL files.
+# 11. Localhost vs cPanel Optional ID Problem
 
-Configure db_config.php.
-
-$db_host = '127.0.0.1';
-$db_port = '3306';
-$db_user = 'root';
-$db_pass = '';
-
-$db_result_name = 'school_result_db';
-$db_att_name = 'attendance';
-
-Open the application:
-
-http://localhost/your-project/result_system/
-
-cPanel Deployment
-
-Upload the project to the required domain or subdomain folder.
-
-public_html/your-project/result_system/
-
-Create databases in:
-
-cPanel -> MySQL Databases
-
-Create and assign a database user.
-
-Import SQL files with phpMyAdmin.
-
-Configure production credentials in db_config.php.
-
-Confirm all cPanel database prefixes.
-
-Enable:
-
-PDO MySQL
-
-cURL
-
-OpenSSL
-
-mbstring
-
-Select a compatible PHP version.
-
-Test login, dashboards, marks entry, printing, and SMS delivery.
-
-SMS Gateway Configuration
-
-The administrator can configure the SMS gateway from:
-
-result_system/sms_gateway.php
-
-Required information:
-
-API URL
-API Key
-Approved Sender ID
-
-Current Automas API endpoint:
-
-https://api.automas.com.bd/
-
-The API key is encrypted before being saved.
-
-When changing to another SMS provider, sms_gateway_helper.php may require an update if the new provider uses different request parameters or response formats.
-
-Security
-
-Implemented protections include:
-
-Prepared SQL statements
-
-PDO exception handling
-
-Session-based authentication
-
-Role-based access control
-
-Server-side class and section validation
-
-Teacher-assignment validation
-
-CSRF protection for sensitive forms
-
-Encrypted SMS API-key storage
-
-Masked mobile numbers in SMS logs
-
-Restricted merit-list access
-
-Global and section-wise marks-entry locks
-
-HTML output escaping
-
-Production error logging
-
-Never Commit
-
-Database passwords
-Real API keys
-Sender credentials
-sms_gateway_secret.php
-Email passwords
-Production database backups
-Student personal data
-
-Recommended .gitignore:
-
-.env
-db_config.php
-sms_gateway_secret.php
-*.log
-error_log
-/database/backups/
-uploads/private/
-
-Replace all production credentials with sample values before making the repository public.
-
-Responsive Design
-
-The application is optimized for:
-
-Desktop
-
-Laptop
-
-Tablet
-
-Mobile
-
-A4 print
-
-Marks-entry tables use controlled horizontal scrolling on small screens so multi-digit marks remain visible.
-
-Testing Checklist
-
-Administrator login
-
-Teacher login
-
-Class teacher assignment
-
-Subject teacher assignment
-
-Marks entry and editing
-
-Mobile-responsive marks entry
-
-Automatic total calculation
-
-Absent entry
-
-Optional-subject setup
-
-Marksheet generation
-
-Tabulation generation
-
-Merit-list permissions
-
-Fail-list generation
-
-Result locking
-
-Teacher notices
-
-Profile and password update
-
-Forgot-password OTP
-
-SMS gateway response
-
-cPanel database connection
-
-A4 print output
-
-Screenshots
-
-Create a screenshots folder:
-
-screenshots/
-├── admin-dashboard.png
-├── teacher-dashboard.png
-├── marks-entry.png
-├── marksheet.png
-├── tabulation-sheet.png
-├── merit-list.png
-└── sms-gateway.png
+Localhost এবং cPanel-এ একই subject-এর database `subjects.id` আলাদা হতে পারে।
 
 Example:
 
-![Admin Dashboard](screenshots/admin-dashboard.png)
+```text
+Live Biology ID  = 55
+Local Biology ID = 72
+```
 
-Future Improvements
+তাই শুধু:
 
-Parent portal
+```php
+$student['optional_subject_id'] === $subject['id']
+```
 
-Student portal
+দিয়ে optional determine করা যাবে না।
 
-Mobile application
+Correct resolution:
 
-Automated attendance SMS
+```text
+optional_subject_id
+→ saved subject name
+→ normalized key
+→ current class subject ID
+```
 
-Online admission
+Normalized keys:
 
-Payment gateway
+```text
+Biology                   => biology
+Higher Math               => highermath
+Higher Mathematics        => highermath
+Agri Studies              => agriculture
+Agriculture               => agriculture
+```
 
-Advanced finance reports
+Old/duplicate subject ID-তে mark save থাকলেও same:
 
-Cloud backup
+```text
+Student + Exam + normalized subject name
+```
 
-REST API
+দিয়ে actual mark resolve করতে হবে।
 
-Email notifications
+---
 
-Advanced analytics
+# 12. Optional Subject Display
 
-PDF and Excel export
+Selected optional subject-এর পাশে:
 
-Multi-school support
+```text
+(Opt)
+```
 
-Automatic class promotion
+দেখাবে।
 
-Contribution
+Example:
 
-This project is currently maintained as a school-specific management solution.
+```text
+BIOLOGY (Opt)
+HIGHER MATH (Opt)
+AGRI STUDIES (Opt)
+```
 
-For collaboration:
+---
 
-Create a feature branch.
+# 13. Optional Subject Mark Bonus Rule
 
-Make focused changes.
+Optional subject-এর required component **প্রতিটি আলাদাভাবে pass করতে হবে**।
 
-Test locally and on staging.
+Example:
 
-Submit a pull request.
+```text
+CQ        50 → Pass 17
+MCQ       25 → Pass 8
+Practical 25 → Pass 8
+```
 
-Never include production credentials or student data.
+যেকোনো required component fail করলে:
 
-Author
+```text
+Opt Bonus Mark = 0
+Opt Bonus GP   = 0
+```
 
-Developed and maintained by BM Web Development Team.
+Total 50 হলেও CQ fail হলে:
 
-Areas of development:
+```text
+50 - 40 = 10
+```
 
-PHP application development
+যোগ হবে না।
 
-MySQL database design
+Final:
 
-School result automation
+```text
+Opt Bonus = 0
+```
 
-Role-based authorization
+সব required component pass করলে:
 
-Responsive dashboards
+```text
+Optional Mark Bonus = max(0, Optional Total - 40)
+```
 
-SMS API integration
+Example:
 
-cPanel deployment and debugging
+```text
+Optional Total = 80
+Bonus Mark     = 40
+```
 
-License
+---
 
-No open-source license has been added yet.
+# 14. Optional GP Bonus
 
-Unless a separate license file is included, this source code should be treated as proprietary and may not be copied, redistributed, or used commercially without permission.
+Optional subject pass হলে:
 
-Disclaimer
+```text
+Optional GP Bonus = GP - 2.00
+```
 
-This project contains school-specific business rules. Before using it for another institution, review:
+Minimum:
 
-Grading policies
+```text
+0
+```
 
-Subject combinations
+Example:
 
-Pass marks
+```text
+Optional GP = 5.00
+GP Bonus    = 3.00
+```
 
-Optional-subject rules
+---
 
-GPA calculation
+# 15. Senior Total Result Display
 
-Class and section structure
+Expected format:
 
-SMS provider settings
+```text
+TOTAL RESULT:
+(Main: 845 + Opt Bonus: 40)
 
-Data-protection requirements
+885
+A+
+46.00
+(+3.00 Bonus)
+5.00
+(TGP ÷ 9)
+```
 
-Always test with sample data before production deployment.
+Meaning:
+
+```text
+Main Total       = 845
+Optional Mark    = 80
+Opt Bonus        = 80 - 40 = 40
+Final Total      = 885
+```
+
+Full optional mark `80` main total-এ যোগ হবে না।
+
+শুধু:
+
+```text
+40
+```
+
+যোগ হবে।
+
+---
+
+# 16. Senior GPA
+
+Class 9–10:
+
+```text
+Final GPA = Total GP ÷ 9
+```
+
+Maximum:
+
+```text
+5.00
+```
+
+Optional GP bonus Total GP-এর সাথে যোগ হবে।
+
+---
+
+# 17. Bangla / English Combined Pass — Class 6–10
+
+সব class 6–10:
+
+```text
+BANGLA-I + BANGLA-II = Combined Bangla
+ENGLISH-I + ENGLISH-II = Combined English
+```
+
+Combined pass হলে:
+
+```text
+BANGLA-I
+BANGLA-II
+ENGLISH-I
+ENGLISH-II
+```
+
+আলাদা fail হিসেবে দেখাবে না।
+
+Combined fail হলে Fail Analysis-এ শুধু:
+
+```text
+Bangla
+```
+
+অথবা:
+
+```text
+English
+```
+
+একবার দেখাবে।
+
+---
+
+# 18. Senior Position Final Rule
+
+Class 9–10 marksheet:
+
+```text
+Pass আগে
+→ Displayed GPA (2 decimal) বেশি হলে ভালো Position
+→ Total Mark একদম বিবেচনা হবে না
+→ Same GPA হলে Same Position
+```
+
+Dense ranking example:
+
+```text
+5.00 → 1st
+5.00 → 1st
+4.80 → 2nd
+4.80 → 2nd
+4.50 → 3rd
+```
+
+Roll শুধু equal GPA student-এর display order stable রাখতে ব্যবহার করা যেতে পারে।
+
+Roll Position পরিবর্তন করবে না।
+
+### Fail Student
+
+Final LG:
+
+```text
+F
+```
+
+হলে:
+
+```text
+Position = Fail
+```
+
+কোনো:
+
+```text
+1st
+2nd
+5th
+```
+
+দেখাবে না।
+
+---
+
+# 19. Marksheet Design Requirements
+
+Senior এবং Junior marksheet:
+
+```text
+A4 Portrait
+One Student = One Page
+```
+
+Header:
+
+```text
+BM UNION SCHOOL & COLLEGE
+Bandar, Narayanganj
+School Logo
+ACADEMIC TRANSCRIPT
+Exam Title
+GRADING SYSTEM
+```
+
+Full-page school logo watermark থাকবে।
+
+Watermark CSS example:
+
+```css
+.page-container::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: url('../assets/logo.png');
+    background-repeat: no-repeat;
+    background-position: center center;
+    background-size: 180mm auto;
+    opacity: 0.07;
+    z-index: 0;
+    pointer-events: none;
+}
+```
+
+`opacity` বাড়ালে watermark dark হবে।
+
+`background-size` বাড়ালে watermark বড় হবে।
+
+---
+
+# 20. Signature
+
+Bottom-এ:
+
+```text
+Class Teacher
+Guardian
+Headmaster
+```
+
+থাকবে।
+
+---
+
+# 21. Merit List
+
+File:
+
+```text
+class_merit_list.php
+```
+
+Merit List calculation অবশ্যই marksheet-এর result-এর সাথে match করতে হবে।
+
+Class 6–8:
+
+```text
+Bangla combined
+English combined
+Extra subject excluded
+GPA ÷ 7
+```
+
+Class 9–10:
+
+```text
+Group filter
+Bangla combined
+English combined
+Physical/Career excluded
+Optional rule
+GPA ÷ 9
+```
+
+Marksheet Pass হলে Merit List ভুল করে Fail দেখানো যাবে না।
+
+Total Mark-ও marksheet-এর exact Final Total হতে হবে।
+
+---
+
+# 22. Tabulation Sheet
+
+File:
+
+```text
+view_result.php
+```
+
+Tabulation Final Total অবশ্যই marksheet-এর Final Total-এর সাথে match করবে।
+
+Example:
+
+```text
+Main = 259
+Agri Optional = 46
+Component fail
+Opt Bonus = 0
+
+Marksheet Total = 259
+Tabulation Total = 259
+```
+
+ভুল:
+
+```text
+259 + 46 = 305
+```
+
+হবে না।
+
+Science:
+
+```text
+Biology / Higher Math
+```
+
+saved optional subject অনুযায়ী resolve করতে হবে।
+
+Commerce / Humanities:
+
+```text
+Agri Studies
+```
+
+optional হিসেবে handle হবে।
+
+---
+
+# 23. Result Overview Page
+
+File:
+
+```text
+result_overview.php
+```
+
+Admin এবং Class Teacher-এর জন্য করা হয়েছে।
+
+Shows:
+
+```text
+Total Student
+Appeared
+Pass
+Fail
+Not Appeared
+Pass %
+Class Wise Summary
+Section Wise Summary
+Class 9/10 Group
+```
+
+Admin:
+
+```text
+Class 6–10 সব section
+```
+
+Class Teacher:
+
+```text
+শুধু assigned Class/Section
+```
+
+Result calculation marksheet-synced হতে হবে।
+
+---
+
+# 24. Dashboard Button
+
+Admin/Teacher dashboard-এর card format:
+
+```html
+<div class="col-6 col-md-4 col-lg-3">
+    <a href="result_overview.php" class="text-decoration-none">
+        <div class="card dashboard-card bg-gradient-warning-custom text-center py-4 notice-card-hover">
+            <div class="card-body">
+                <i class="fas fa-chart-pie card-icon"></i>
+                <h5 class="fw-bold">Result Overview</h5>
+                <small>All class & section result summary</small>
+            </div>
+        </div>
+    </a>
+</div>
+```
+
+Teacher version-এর small text:
+
+```text
+Show your class result summary
+```
+
+---
+
+# 25. Attendance
+
+Marksheet-এ:
+
+```text
+Working Days
+Present
+```
+
+Attendance DB থেকে আসে।
+
+Attendance code/result calculation change করার সময় Attendance logic অযথা change করবে না।
+
+---
+
+# 26. Important Development Rule
+
+কোনো bug fix করার সময়:
+
+```text
+যে অংশে problem শুধু সেই অংশ change করবে।
+```
+
+বাকি:
+
+```text
+Design
+Database structure
+Marks calculation
+GPA
+Optional subject
+Group filtering
+Position
+Attendance
+Print
+Watermark
+Signature
+```
+
+অপ্রয়োজনে change করবে না।
+
+---
+
+# 27. File Delivery Preference
+
+আমি code fix চাইলে:
+
+```text
+সম্পূর্ণ PHP file
+```
+
+দেবে।
+
+শুধু snippet না, যদি না আমি snippet চাই।
+
+File path স্পষ্ট করবে:
+
+```text
+result_system/filename.php
+```
+
+সম্ভব হলে ZIP-ও দেবে।
+
+PHP file তৈরি করলে:
+
+```bash
+php -l filename.php
+```
+
+syntax check করবে।
+
+---
+
+# 28. Debugging Rule
+
+একই fix বারবার কাজ না করলে blindly নতুন fallback add করবে না।
+
+আগে check করবে:
+
+```text
+Actual current PHP file
+Which wrapper includes it
+Database subject IDs
+students.optional_subject_id
+marks.subject_id
+exam_id
+student_id
+class
+section
+```
+
+বিশেষ করে URL যদি:
+
+```text
+view_marksheet_print.php
+```
+
+হয়, তাহলে check করবে wrapper আসলে:
+
+```text
+view_marksheet_print_junior.php
+```
+
+নাকি:
+
+```text
+view_marksheet_print_senior.php
+```
+
+load করছে।
+
+---
+
+# 29. Current Priority
+
+সবচেয়ে গুরুত্বপূর্ণ:
+
+```text
+Marksheet
+Tabulation
+Merit List
+Result Overview
+```
+
+এই চার জায়গায়:
+
+```text
+Pass/Fail
+Final Total
+GPA
+Optional Bonus
+```
+
+একই student-এর জন্য একই result হতে হবে।
+
+Mismatch হলে marksheet-এর established final rules-কে reference ধরে problem trace করবে।
+
+---
+
+# 30. Instruction for New Chat
+
+এই summary পড়ার পর:
+
+1. নতুন করে project rules invent করবে না।
+2. আমি current PHP file upload করলে সেই file-টাই edit করবে।
+3. Existing working features delete করবে না।
+4. Class 6–10 rules আলাদা করে maintain করবে।
+5. Optional subject ID mismatch-এর বিষয়টি সবসময় মাথায় রাখবে।
+6. Marks, GPA, Total এবং Pass/Fail accuracy সর্বোচ্চ priority।
+7. Code বাংলায় সহজভাবে explain করবে।
+8. File path এবং কোন code কোথায় বসবে স্পষ্ট বলবে।
+9. SQL প্রয়োজন না হলে SQL দিতে হবে না।
+10. Production/result system হওয়ায় calculation change খুব সাবধানে করবে।
+
+## FINAL SOURCE-OF-TRUTH NOTE
+
+আমি নতুন chat-এ যে **current/live PHP file upload করব**, সেই file-এর existing design এবং working code সর্বশেষ source of truth।
+
+এই summary হলো business/calculation rules-এর source of truth।
+
+কোনো conflict হলে আগে আমাকে জানাবে, নিজে থেকে calculation rule পরিবর্তন করবে না।
