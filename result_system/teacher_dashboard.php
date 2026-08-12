@@ -403,6 +403,26 @@ include __DIR__ . '/header_teacher.php';
                 </div>
             </a>
         </div>
+       <div class="col-md-6">
+            <a
+                 <a href="result_overview.php" class="text-decoration-none">
+            >
+                <div class="card shadow border-0 h-100 py-4 bg-danger text-white text-center hover-scale">
+                    <div class="card-body">
+                         <i class="fas fa-chart-pie card-icon"></i>
+
+                        <h5 class="fw-bold">
+                            Result Overview
+                        </h5>
+
+                        <p class="small">
+                            Show your class result summary
+                        </p>
+                    </div>
+                </div>
+            </a>
+        </div>
+
     </div>
 </div>
 

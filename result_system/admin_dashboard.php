@@ -413,6 +413,41 @@ include __DIR__ . '/header.php';
                 </div>
             </a>
         </div>
+
+        <div class="col-6 col-md-4 col-lg-3">
+    <a href="manage_public_result_notice.php" class="text-decoration-none">
+        <div class="card dashboard-card bg-gradient-warning-custom text-center py-4 notice-card-hover">
+            <div class="card-body">
+                <i class="fas fa-bullhorn card-icon"></i>
+                <h5 class="fw-bold">Public Result Notice</h5>
+                <small>Manage public notice board</small>
+            </div>
+        </div>
+    </a>
+</div>
+
+ <div class="col-6 col-md-4 col-lg-3">
+    <a href="subject_mark_submission_monitor.php" class="text-decoration-none">
+        <div class="card dashboard-card bg-gradient-warning-custom text-center py-4 notice-card-hover">
+            <div class="card-body">
+                <i class="fas fa-bullhorn card-icon"></i>
+                <h5 class="fw-bold">Number Input Pending </h5>
+                <small>Show your number input info</small>
+            </div>
+        </div>
+    </a>
+</div>
+<div class="col-6 col-md-4 col-lg-3">
+    <a href="result_overview.php" class="text-decoration-none">
+        <div class="card dashboard-card bg-gradient-warning-custom text-center py-4 notice-card-hover">
+            <div class="card-body">
+                <i class="fas fa-chart-pie card-icon"></i>
+                <h5 class="fw-bold">Result Overview</h5>
+                <small>All class & section result summary</small>
+            </div>
+        </div>
+    </a>
+</div>
     </div>
 </div>
 

@@ -91,27 +91,121 @@ function subjectContainsAny($name, array $keywords) {
     return false;
 }
 
+
+function detectSeniorGroupFromSection($sectionName) {
+    $key = strtoupper(
+        preg_replace(
+            '/[^A-Z0-9]/i',
+            '',
+            trim((string)$sectionName)
+        )
+    );
+
+    // Science
+    if (
+        in_array(
+            $key,
+            ['SCA1', 'SCA2'],
+            true
+        )
+    ) {
+        return 'Science';
+    }
+
+    // Business Studies / Commerce
+    if (
+        in_array(
+            $key,
+            ['BSA', 'BSB', 'BSC'],
+            true
+        )
+    ) {
+        return 'Commerce';
+    }
+
+    // Humanities / Arts
+    if (
+        in_array(
+            $key,
+            ['HUMA', 'HUMANITIESA', 'ARTSA'],
+            true
+        )
+    ) {
+        return 'Arts';
+    }
+
+    return '';
+}
+
 function detectSeniorStudentGroup($pdo_result, $db_res, $student, $exam_id) {
+    /*
+    |--------------------------------------------------------------------------
+    | FINAL GROUP RULE
+    |--------------------------------------------------------------------------
+    | Class 9-10 group will be determined from SECTION first.
+    |
+    | SC-A1 / SC-A2       => Science
+    | B.S-A / B.S-B/B.S-C => Commerce
+    | Hum-A               => Arts/Humanities
+    |
+    | This prevents old/zero marks rows from another group causing
+    | wrong subject display.
+    |--------------------------------------------------------------------------
+    */
+    $sectionGroup = detectSeniorGroupFromSection(
+        $student['section'] ?? ''
+    );
+
+    if ($sectionGroup !== '') {
+        return $sectionGroup;
+    }
+
+    // Fallback only for any old/unknown section names.
     $subjectNames = [];
 
     try {
         $stmt = $pdo_result->prepare("
             SELECT s.subject_name
             FROM {$db_res}.marks m
-            INNER JOIN {$db_res}.subjects s ON m.subject_id = s.id
-            WHERE m.student_id = ? AND m.exam_id = ?
+            INNER JOIN {$db_res}.subjects s
+                ON m.subject_id = s.id
+            WHERE m.student_id = ?
+              AND m.exam_id = ?
+              AND (
+                    m.written_mark <> 0
+                 OR m.mcq_mark <> 0
+                 OR m.practical_mark <> 0
+                 OR m.total_mark <> 0
+              )
         ");
-        $stmt->execute([$student['id'], $exam_id]);
-        $subjectNames = $stmt->fetchAll(PDO::FETCH_COLUMN);
+
+        $stmt->execute([
+            $student['id'],
+            $exam_id
+        ]);
+
+        $subjectNames =
+            $stmt->fetchAll(PDO::FETCH_COLUMN);
+
     } catch (Exception $e) {
         $subjectNames = [];
     }
 
     if (!empty($student['optional_subject_id'])) {
         try {
-            $optStmt = $pdo_result->prepare("SELECT subject_name FROM {$db_res}.subjects WHERE id = ? LIMIT 1");
-            $optStmt->execute([(int)$student['optional_subject_id']]);
+            $optStmt = $pdo_result->prepare(
+                "SELECT subject_name
+                 FROM {$db_res}.subjects
+                 WHERE id = ?
+                 LIMIT 1"
+            );
+
+            $optStmt->execute([
+                (int)$student['optional_subject_id']
+            ]);
+
             $optName = $optStmt->fetchColumn();
+
             if ($optName) {
                 $subjectNames[] = $optName;
             }
@@ -119,24 +213,55 @@ function detectSeniorStudentGroup($pdo_result, $db_res, $student, $exam_id) {
         }
     }
 
-    $scienceIndicators  = ['physics', 'chemistry', 'biology', 'higher math'];
-    $commerceIndicators = ['accounting', 'finance', 'banking', 'entrepreneurship'];
-    $artsIndicators     = ['history', 'civics', 'geography'];
+    $scienceIndicators = [
+        'physics',
+        'chemistry',
+        'biology',
+        'higher math'
+    ];
+
+    $commerceIndicators = [
+        'accounting',
+        'finance',
+        'banking',
+        'entrepreneurship'
+    ];
+
+    $artsIndicators = [
+        'history',
+        'civics',
+        'geography'
+    ];
 
     foreach ($subjectNames as $subjectName) {
-        if (subjectContainsAny($subjectName, $scienceIndicators)) {
+        if (
+            subjectContainsAny(
+                $subjectName,
+                $scienceIndicators
+            )
+        ) {
             return 'Science';
         }
     }
 
     foreach ($subjectNames as $subjectName) {
-        if (subjectContainsAny($subjectName, $commerceIndicators)) {
+        if (
+            subjectContainsAny(
+                $subjectName,
+                $commerceIndicators
+            )
+        ) {
             return 'Commerce';
         }
     }
 
     foreach ($subjectNames as $subjectName) {
-        if (subjectContainsAny($subjectName, $artsIndicators)) {
+        if (
+            subjectContainsAny(
+                $subjectName,
+                $artsIndicators
+            )
+        ) {
             return 'Arts';
         }
     }
@@ -148,75 +273,322 @@ function shouldShowSeniorSubject($subjectName, $studentGroup) {
     $studentGroup = (string)$studentGroup;
     $normalized = normalizeSubjectName($subjectName);
 
-    $is_common = false;
+    /*
+    |--------------------------------------------------------------------------
+    | COMMON SUBJECTS - ALL GROUPS
+    |--------------------------------------------------------------------------
+    */
+    $isCommon = false;
 
-    if (subjectContainsAny($normalized, [
-        'bangla-i', 'bangla-ii', 'bangla-1', 'bangla-2', 'bangla 1', 'bangla 2',
-        'bangla-1st', 'bangla-2nd', 'bangla 1st', 'bangla 2nd',
-        'english-i', 'english-ii', 'english-1', 'english-2', 'english 1', 'english 2',
-        'english-1st', 'english-2nd', 'english 1st', 'english 2nd',
-        'ict', 'information and communication technology',
-        'religion', 'islam', 'hindu', 'buddhist', 'christian',
-        'physical education', 'physical education and health',
-        'career education'
-    ])) {
-        $is_common = true;
+    if (
+        subjectContainsAny(
+            $normalized,
+            [
+                'bangla-i',
+                'bangla-ii',
+                'bangla-1',
+                'bangla-2',
+                'bangla 1',
+                'bangla 2',
+                'bangla-1st',
+                'bangla-2nd',
+                'bangla 1st',
+                'bangla 2nd',
+
+                'english-i',
+                'english-ii',
+                'english-1',
+                'english-2',
+                'english 1',
+                'english 2',
+                'english-1st',
+                'english-2nd',
+                'english 1st',
+                'english 2nd',
+
+                'ict',
+                'information and communication technology',
+
+                'religion',
+                'islam',
+                'hindu',
+                'buddhist',
+                'christian',
+
+                'physical education',
+                'physical education and health',
+                'physical education & health',
+
+                'career education'
+            ]
+        )
+    ) {
+        $isCommon = true;
     }
 
-    if (in_array($normalized, ['math', 'mathematics'], true)) {
-        $is_common = true;
+    if (
+        in_array(
+            $normalized,
+            [
+                'math',
+                'mathematic',
+                'mathematics'
+            ],
+            true
+        )
+    ) {
+        $isCommon = true;
     }
 
-    if ($is_common) {
+    if ($isCommon) {
         return true;
     }
 
-    $scienceOnly = [
-        'bgs',
-        'bangladesh and global',
-        'bangladesh and global studies',
-        'physics',
-        'chemistry',
-        'biology',
-        'higher math'
-    ];
-
-    $commerceOnly = [
-        'science',
-        'general science',
-        'accounting',
-        'finance',
-        'banking',
-        'entrepreneurship',
-        'agri',
-        'agriculture'
-    ];
-
-    $artsOnly = [
-        'science',
-        'general science',
-        'civics',
-        'geography',
-        'history',
-        'agri',
-        'agriculture'
-    ];
-
+    /*
+    |--------------------------------------------------------------------------
+    | SCIENCE ONLY
+    |--------------------------------------------------------------------------
+    */
     if ($studentGroup === 'Science') {
-        return subjectContainsAny($subjectName, $scienceOnly);
+        return subjectContainsAny(
+            $normalized,
+            [
+                'bgs',
+                'bangladesh and global studies',
+                'bangladesh and global',
+                'higher math',
+                'higher mathematics',
+                'biology',
+                'chemistry',
+                'physics'
+            ]
+        );
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | COMMERCE / BUSINESS STUDIES ONLY
+    |--------------------------------------------------------------------------
+    | Agri remains in MAIN TABLE.
+    |--------------------------------------------------------------------------
+    */
     if ($studentGroup === 'Commerce') {
-        return subjectContainsAny($subjectName, $commerceOnly);
+        return subjectContainsAny(
+            $normalized,
+            [
+                'science',
+                'general science',
+                'accounting',
+                'business entrepreneurship',
+                'entrepreneurship',
+                'finance and banking',
+                'finance & banking',
+                'finance',
+                'banking',
+                'agri studies',
+                'agriculture',
+                'agri'
+            ]
+        );
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | ARTS / HUMANITIES ONLY
+    |--------------------------------------------------------------------------
+    | Agri remains in MAIN TABLE.
+    |--------------------------------------------------------------------------
+    */
     if ($studentGroup === 'Arts') {
-        return subjectContainsAny($subjectName, $artsOnly);
+        return subjectContainsAny(
+            $normalized,
+            [
+                'science',
+                'general science',
+                'civics',
+                'geography',
+                'history',
+                'agri studies',
+                'agriculture',
+                'agri'
+            ]
+        );
     }
 
-    // Group detect না হলে শুধু common subject দেখাবে
+    // Unknown group: only common subjects.
     return false;
 }
+
+
+function seniorOptionalSubjectKey($subjectName) {
+    $name = strtolower(
+        trim((string)$subjectName)
+    );
+
+    $compact = preg_replace(
+        '/[^a-z0-9]/',
+        '',
+        $name
+    );
+
+    if (
+        strpos($compact, 'biology') !== false
+    ) {
+        return 'biology';
+    }
+
+    if (
+        strpos($compact, 'highermath') !== false
+        || strpos($compact, 'highermathematics') !== false
+    ) {
+        return 'highermath';
+    }
+
+    if (
+        strpos($compact, 'agriculture') !== false
+        || strpos($compact, 'agristudies') !== false
+        || $compact === 'agri'
+    ) {
+        return 'agriculture';
+    }
+
+    return $compact;
+}
+
+function seniorMarkRowHasActualValue($markRow) {
+    if(!is_array($markRow)) {
+        return false;
+    }
+
+    foreach(
+        [
+            'written_mark',
+            'mcq_mark',
+            'practical_mark',
+            'total_mark'
+        ]
+        as $field
+    ) {
+        if(!array_key_exists($field, $markRow)) {
+            continue;
+        }
+
+        // 0 ছাড়া যেকোনো value actual input.
+        // -1 = Absent, এটাও actual input.
+        if((float)$markRow[$field] != 0.0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*
+|--------------------------------------------------------------------------
+| 4TH / OPTIONAL SUBJECT MARK RESOLVER
+|--------------------------------------------------------------------------
+| Exact current subject_id-তে mark না থাকলে same Student + Same Exam-এর
+| same optional subject-name/key-এর actual saved mark row ব্যবহার করবে।
+|--------------------------------------------------------------------------
+*/
+function loadSeniorOptionalResolvedMark(
+    PDO $pdoResult,
+    string $dbRes,
+    int $studentId,
+    int $examId,
+    array $currentSubject,
+    bool $isOptionalCandidate
+) {
+    $currentSubjectId =
+        (int)($currentSubject['id'] ?? 0);
+
+    // Exact current subject row first.
+    $stmt = $pdoResult->prepare(
+        "SELECT *
+         FROM {$dbRes}.marks
+         WHERE student_id = ?
+           AND subject_id = ?
+           AND exam_id = ?
+         LIMIT 1"
+    );
+
+    $stmt->execute([
+        $studentId,
+        $currentSubjectId,
+        $examId
+    ]);
+
+    $exact = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    // Normal subject অথবা exact optional row-তে actual marks থাকলে
+    // আগের behavior-ই থাকবে।
+    if(
+        !$isOptionalCandidate
+        ||
+        seniorMarkRowHasActualValue($exact)
+    ) {
+        return $exact ?: null;
+    }
+
+    $wantedKey =
+        seniorOptionalSubjectKey(
+            (string)(
+                $currentSubject['subject_name']
+                ?? ''
+            )
+        );
+
+    if($wantedKey === '') {
+        return $exact ?: null;
+    }
+
+    /*
+     * Student + Exam-এর সব marks row দেখা হবে।
+     * Subject name PHP normalizer দিয়ে match হবে।
+     */
+    $allStmt = $pdoResult->prepare(
+        "SELECT
+            m.*,
+            s.subject_name AS source_subject_name
+         FROM {$dbRes}.marks m
+         INNER JOIN {$dbRes}.subjects s
+            ON s.id = m.subject_id
+         WHERE m.student_id = ?
+           AND m.exam_id = ?
+         ORDER BY m.id DESC"
+    );
+
+    $allStmt->execute([
+        $studentId,
+        $examId
+    ]);
+
+    foreach(
+        $allStmt->fetchAll(PDO::FETCH_ASSOC)
+        as $candidate
+    ) {
+        $candidateKey =
+            seniorOptionalSubjectKey(
+                (string)(
+                    $candidate['source_subject_name']
+                    ?? ''
+                )
+            );
+
+        if($candidateKey !== $wantedKey) {
+            continue;
+        }
+
+        if(!seniorMarkRowHasActualValue($candidate)) {
+            continue;
+        }
+
+        return $candidate;
+    }
+
+    return $exact ?: null;
+}
+
 
 function getSeniorGroupDisplayName($studentGroup) {
     if ($studentGroup === 'Commerce') {
@@ -397,17 +769,38 @@ usort($subjects, function($a, $b) {
             width: 210mm;
             height: 296mm;
             margin: 0 auto 12px;
-            padding: 6mm 7mm 5mm;
+            padding: 4mm 5mm 4mm;
             background: #fff;
-            border: 1.2mm double #1f2933;
+            border: 2px solid #000;
             display: flex;
             flex-direction: column;
             overflow: hidden;
             page-break-after: always;
+            position: relative;
+            isolation: isolate;
+        }
+
+        /* Full-page light logo watermark */
+        .page-container::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background-image: url('../assets/logo.png');
+            background-repeat: no-repeat;
+            background-position: center 53%;
+            background-size: 140mm auto;
+            opacity: 0.10;
+            z-index: 0;
+            pointer-events: none;
+        }
+
+        .page-container > * {
+            position: relative;
+            z-index: 1;
         }
 
         .content-area { flex: 1 1 auto; min-height: 0; }
-        .bottom-area { margin-top: auto; padding-top: 10mm; }
+        .bottom-area { margin-top: auto; padding-top: 5mm; }
 
         .top-header {
             display: grid;
@@ -415,27 +808,32 @@ usort($subjects, function($a, $b) {
             align-items: start;
             gap: 3mm;
             border-bottom: 1.5px solid #111;
-            padding-bottom: 3mm;
+            padding-top: 1.5mm;
+            padding-bottom: 3.5mm;
         }
 
-        .logo-box { text-align: center; padding-top: 2mm; }
-        .logo-box img { width: 25mm; height: 25mm; object-fit: contain; }
+        .logo-box { text-align: center; padding-top: 1.5mm; padding-bottom: 1mm; }
+        .logo-box img { width: 21mm; height: 21mm; object-fit: contain; }
 
-        .school-box { text-align: center; padding-top: 1mm; }
+        .school-box { text-align: center; padding-top: 0; }
         .school-name {
-            font-size: 23px;
+            font-size: 25px;
             font-weight: 900;
-            letter-spacing: .35px;
+            letter-spacing: .45px;
             text-transform: uppercase;
-            line-height: 1.05;
+            line-height: 1.08;
             white-space: nowrap;
         }
-        .school-address { margin: 2px 0 0; font-size: 12px; font-weight: 700; }
+        .school-address {
+            margin: 2px 0 2px;
+            font-size: 12.5px;
+            font-weight: 800;
+        }
         .transcript-title {
-            margin: 4px 0 2px;
-            font-size: 15px;
+            margin: 3px 0 2px;
+            font-size: 16.5px;
             font-weight: 900;
-            letter-spacing: .8px;
+            letter-spacing: .9px;
             text-decoration: underline;
         }
         .exam-badge {
@@ -444,9 +842,9 @@ usort($subjects, function($a, $b) {
             padding: 3px 14px;
             border: 1.5px solid #111;
             border-radius: 4px;
-            font-size: 12px;
+            font-size: 13px;
             font-weight: 900;
-            letter-spacing: .3px;
+            letter-spacing: .35px;
         }
 
         .grade-card { border: 1.2px solid #111; }
@@ -466,51 +864,55 @@ usort($subjects, function($a, $b) {
         .student-info {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 4mm;
-            font-size: 13px;
+            margin-top: 4.5mm;
+            font-size: 13.5px;
             font-weight: 700;
         }
-        .student-info td { padding: 3px 4px; vertical-align: middle; }
+        .student-info td {
+            padding: 4px 4px;
+            vertical-align: middle;
+        }
         .student-info .label { width: 13%; font-weight: 900; }
         .student-info .value { width: 37%; font-weight: 800; }
         .student-info .right-label { width: 13%; text-align: right; font-weight: 900; }
         .student-info .right-value { width: 37%; text-align: center; font-weight: 800; }
         .roll-value { padding: 3px 8px !important; font-weight: 900; }
 
-        .marks-zone.space-large { margin-top: 14mm; }
-        .marks-zone.space-medium { margin-top: 9mm; }
+        .marks-zone.space-large { margin-top: 7mm; }
+        .marks-zone.space-medium { margin-top: 6mm; }
         .marks-zone.space-small { margin-top: 5mm; }
 
         .marks-table {
             width: 100%;
             border-collapse: collapse;
             text-align: center;
-            font-size: 11.5px;
+            font-size: 10.7px;
         }
         .marks-table th {
             border: 1px solid #111;
             background: #263746;
             color: #fff;
             padding: 5px 2px;
-            font-size: 12.5px;
+            font-size: 12px;
             font-weight: 900;
         }
         .marks-table td {
             border: 1px solid #111;
-            padding: 4px 3px;
-            font-weight: 700;
-            line-height: 1.08;
-        }
+            padding: 6px 4px;   /* row height বাড়বে */
+            font-weight: 800;
+            line-height: 1.25;
+            font-size: 12px;    /* number/text বড় হবে */
+}
         .marks-table tbody tr:nth-child(even) td { background: #f7f9fa; }
         .marks-table tfoot td {
             background: #e8edf1 !important;
-            font-size: 14px;
+            font-size: 14.5px;
             font-weight: 900;
-            padding: 5px 3px;
+            padding: 6px 3px;
         }
         .text-start { text-align: left !important; padding-left: 8px !important; }
         .merged-cell { vertical-align: middle !important; background: #fff !important; }
-        .optional-note { font-size: 10.5px; font-weight: 700; color: #333; line-height: 1.15; }
+        .optional-note { font-size: 11.5px; font-weight: 800; color: #222; line-height: 1.2; }
         .absent-mark { color: #b00020; font-weight: 900; }
         .gpa-placeholder { color: #777; }
 
@@ -519,7 +921,7 @@ usort($subjects, function($a, $b) {
             grid-template-columns: 28% 72%;
             margin-top: 4mm;
             border: 1.2px solid #111;
-            font-size: 12.5px;
+            font-size: 13px;
             font-weight: 800;
         }
         .result-summary-item {
@@ -551,6 +953,30 @@ usort($subjects, function($a, $b) {
             padding-left: 10px;
         }
 
+
+        .extra-subject-table {
+            width: 62%;
+            margin: 4mm auto 0;
+            border-collapse: collapse;
+            font-size: 12px;
+            text-align: center;
+            background: rgba(255,255,255,.88);
+        }
+        .extra-subject-table th,
+        .extra-subject-table td {
+            border: 1px solid #111;
+            padding: 5.5px 7px;
+            font-weight: 800;
+        }
+        .extra-subject-table th {
+            background: #e8edf1;
+            font-weight: 900;
+            text-transform: uppercase;
+        }
+        .extra-subject-table td:first-child {
+            text-align: left;
+        }
+
         .signatures {
             display: flex;
             justify-content: space-between;
@@ -561,8 +987,8 @@ usort($subjects, function($a, $b) {
             width: 27%;
             text-align: center;
             border-top: 1.2px solid #111;
-            padding-top: 4px;
-            font-size: 13px;
+            padding-top: 5px;
+            font-size: 13.5px;
             font-weight: 900;
         }
         .footer {
@@ -598,7 +1024,7 @@ usort($subjects, function($a, $b) {
                 width: 210mm;
                 height: 296mm;
                 margin: 0;
-                border: 1.2mm double #111;
+                border: 2px solid #000;
                 page-break-after: always;
             }
         }
@@ -633,7 +1059,103 @@ foreach($all_students as $student) {
     $optional_bonus_mark = 0;
     $optional_bonus_gp = 0;
     $has_optional_subject = false;
+    $optional_bonus_applied = false;
     $processed_ids = [];
+
+    /*
+    |--------------------------------------------------------------------------
+    | EFFECTIVE OPTIONAL SUBJECT
+    |--------------------------------------------------------------------------
+    | students.optional_subject_id is still the source of truth.
+    |
+    | But old/duplicate subject rows can cause:
+    | student optional ID = Biology ID #A
+    | current Class 10 subject row = Biology ID #B
+    |
+    | So:
+    | 1. Exact optional ID is preferred if it exists in current subject list.
+    | 2. Otherwise the saved optional subject NAME is matched to the
+    |    current class subject by a normalized key.
+    |
+    | This keeps ONLY ONE subject optional.
+    |--------------------------------------------------------------------------
+    */
+    $student_optional_id =
+        isset($student['optional_subject_id'])
+            ? (int)$student['optional_subject_id']
+            : 0;
+
+    $effective_optional_subject_id = 0;
+    $saved_optional_subject_name = '';
+
+    if($student_optional_id > 0) {
+        // Exact ID first.
+        foreach($subjects as $candidateSubject) {
+            if(
+                (int)$candidateSubject['id']
+                === $student_optional_id
+            ) {
+                $effective_optional_subject_id =
+                    (int)$candidateSubject['id'];
+
+                $saved_optional_subject_name =
+                    (string)$candidateSubject['subject_name'];
+
+                break;
+            }
+        }
+
+        // If exact ID isn't in this class subject list,
+        // get the saved subject name from DB.
+        if($effective_optional_subject_id === 0) {
+            try {
+                $optStmt = $pdo_result->prepare(
+                    "SELECT subject_name
+                     FROM $db_res.subjects
+                     WHERE id = ?
+                     LIMIT 1"
+                );
+
+                $optStmt->execute([
+                    $student_optional_id
+                ]);
+
+                $saved_optional_subject_name =
+                    (string)$optStmt->fetchColumn();
+            } catch(Throwable $e) {
+                $saved_optional_subject_name = '';
+            }
+
+            $wantedOptionalKey =
+                seniorOptionalSubjectKey(
+                    $saved_optional_subject_name
+                );
+
+            if($wantedOptionalKey !== '') {
+                foreach($subjects as $candidateSubject) {
+                    if(
+                        !shouldShowSeniorSubject(
+                            $candidateSubject['subject_name'],
+                            $stu_group
+                        )
+                    ) {
+                        continue;
+                    }
+
+                    if(
+                        seniorOptionalSubjectKey(
+                            $candidateSubject['subject_name']
+                        ) === $wantedOptionalKey
+                    ) {
+                        $effective_optional_subject_id =
+                            (int)$candidateSubject['id'];
+
+                        break;
+                    }
+                }
+            }
+        }
+    }
 
     foreach($subjects as $sub) {
         if(in_array($sub['id'], $processed_ids)) continue;
@@ -643,11 +1165,28 @@ foreach($all_students as $student) {
             continue;
         }
 
-        // Fetch Marks
-        $q1 = $pdo_result->prepare("SELECT * FROM $db_res.marks WHERE student_id=? AND subject_id=? AND exam_id=?");
-        $q1->execute([$student['id'], $sub['id'], $exam_id]);
-        $m = $q1->fetch(PDO::FETCH_ASSOC);
-        
+        /*
+        |--------------------------------------------------------------------------
+        | OPTIONAL CANDIDATE BEFORE MARK LOAD
+        |--------------------------------------------------------------------------
+        */
+        $is_optional_candidate = (
+            $effective_optional_subject_id > 0
+            &&
+            $effective_optional_subject_id
+                === (int)$sub['id']
+        );
+
+        // Fetch Marks.
+        // Optional subject-এর duplicate/old subject_id থাকলেও actual marks load হবে।
+        $m = loadSeniorOptionalResolvedMark(
+            $pdo_result,
+            $db_res,
+            (int)$student['id'],
+            (int)$exam_id,
+            $sub,
+            $is_optional_candidate
+        );
         $m_prev = null;
         if($result_type == 'grand_final' && !$is_senior) {
             $q2 = $pdo_result->prepare("SELECT * FROM $db_res.marks WHERE student_id=? AND subject_id=? AND exam_id=?");
@@ -704,39 +1243,54 @@ foreach($all_students as $student) {
         $processed_ids[] = $sub['id'];
 
         // Optional Check
-        $is_extra_subject = false;
-        if(stripos($sub['subject_name'], 'Physical') !== false || stripos($sub['subject_name'], 'Career') !== false) {
-            $is_extra_subject = true;
-        }
-        $is_optional = false;
-        if(!$is_extra_subject) {
-            $student_optional_id = isset($student['optional_subject_id'])
-                ? (int) $student['optional_subject_id']
-                : 0;
+        /*
+        |--------------------------------------------------------------------------
+        | EXTRA SUBJECT BOX
+        |--------------------------------------------------------------------------
+        | নিচের Extra Subject box-এ শুধুমাত্র:
+        | 1. Physical Education / Physical Education & Health
+        | 2. Career Education
+        |
+        | Agriculture / Agri Studies optional হলেও MAIN table-এই থাকবে।
+        |--------------------------------------------------------------------------
+        */
+        $subject_name_normalized =
+            normalizeSubjectName(
+                $sub['subject_name']
+            );
 
-            // Admin panel থেকে যেটি optional হিসেবে সেট করা হয়েছে, সেটিই প্রথম অগ্রাধিকার।
-            if($student_optional_id > 0 && $student_optional_id === (int) $sub['id']) {
-                $is_optional = true;
-            }
-            // Subject name-এ Optional/Opt লেখা থাকলেও optional হিসেবে ধরবে।
-            elseif(
-                stripos($sub['subject_name'], 'Optional') !== false ||
-                stripos($sub['subject_name'], '(Opt)') !== false
-            ) {
-                $is_optional = true;
-            }
-            // পুরোনো data-এর fallback rules।
-            elseif(
-                $stu_group != 'Science' &&
-                (stripos($sub['subject_name'], 'Agri') !== false ||
-                 stripos($sub['subject_name'], 'Agriculture') !== false)
-            ) {
-                $is_optional = true;
-            }
-            elseif(
-                $stu_group == 'Science' &&
-                stripos($sub['subject_name'], 'Higher Math') !== false
-            ) {
+        $is_extra_subject = (
+            strpos(
+                $subject_name_normalized,
+                'physical education'
+            ) !== false
+            ||
+            strpos(
+                $subject_name_normalized,
+                'career education'
+            ) !== false
+        );
+
+        $is_optional = false;
+
+        if(!$is_extra_subject) {
+            /*
+            |--------------------------------------------------------------------------
+            | FINAL OPTIONAL SUBJECT RULE
+            |--------------------------------------------------------------------------
+            | Only the ONE resolved effective optional subject is optional.
+            |
+            | Science:
+            | Biology selected     => Biology Optional, Higher Math Main
+            | Higher Math selected => Higher Math Optional, Biology Main
+            |
+            | Commerce / Arts:
+            | Selected Agri/Agriculture => Optional
+            |
+            | Physical/Career can never become Optional here.
+            |--------------------------------------------------------------------------
+            */
+            if($is_optional_candidate) {
                 $is_optional = true;
             }
         }
@@ -807,12 +1361,17 @@ foreach($all_students as $student) {
                 // No Calc
             } elseif($is_optional) {
                 // Optional subject-এর 40 নম্বর ও GP 2.00 বাদ দিয়ে শুধু bonus যোগ হবে।
-                if(!$is_sub_fail) {
-                    $optional_bonus_gp = max(0, $gp - 2.00);
-                    $optional_bonus_mark = max(0, $total - 40);
-                } else {
-                    $optional_bonus_gp = 0.00;
-                    $optional_bonus_mark = 0;
+                // Safety: একটি student-এর জন্য optional bonus একবারই apply হবে।
+                if(!$optional_bonus_applied) {
+                    if(!$is_sub_fail) {
+                        $optional_bonus_gp = max(0, $gp - 2.00);
+                        $optional_bonus_mark = max(0, $total - 40);
+                    } else {
+                        $optional_bonus_gp = 0.00;
+                        $optional_bonus_mark = 0;
+                    }
+
+                    $optional_bonus_applied = true;
                 }
             } else {
                 if($gp==0) $is_fail=true;
@@ -903,28 +1462,80 @@ foreach($all_students as $student) {
     ];
 }
 
-// Position: Pass আগে, তারপর Total Marks, GPA এবং Roll অনুযায়ী।
+/*
+|--------------------------------------------------------------------------
+| FINAL POSITION RULE
+|--------------------------------------------------------------------------
+| 1. Pass student আগে থাকবে।
+| 2. Position শুধুমাত্র displayed GPA (2 decimal) অনুযায়ী হবে।
+| 3. Total Mark Position calculation-এ একদম ব্যবহার হবে না।
+| 4. Same GPA হলে Same Position হবে।
+|
+| Example:
+| 5.00 => 1st
+| 5.00 => 1st
+| 4.80 => 2nd
+| 4.80 => 2nd
+| 4.50 => 3rd
+|--------------------------------------------------------------------------
+*/
 $ranked_pages = $student_result_pages;
 
 usort($ranked_pages, function($a, $b) {
+    // Pass আগে, Fail পরে।
     if((bool)$a['is_fail'] !== (bool)$b['is_fail']) {
         return $a['is_fail'] ? 1 : -1;
     }
 
-    if((float)$a['grand_total_marks'] !== (float)$b['grand_total_marks']) {
-        return ((float)$a['grand_total_marks'] < (float)$b['grand_total_marks']) ? 1 : -1;
+    // User যে GPA দেখেন (2 decimal), Position-ও সেই GPA অনুযায়ী।
+    $gpa_a = round((float)$a['calculated_gpa'], 2);
+    $gpa_b = round((float)$b['calculated_gpa'], 2);
+
+    if($gpa_a !== $gpa_b) {
+        return ($gpa_a < $gpa_b) ? 1 : -1;
     }
 
-    if((float)$a['calculated_gpa'] !== (float)$b['calculated_gpa']) {
-        return ((float)$a['calculated_gpa'] < (float)$b['calculated_gpa']) ? 1 : -1;
-    }
-
-    return (int)$a['student']['roll_number'] <=> (int)$b['student']['roll_number'];
+    // Same GPA হলে Position একই।
+    // শুধু list order stable রাখার জন্য Roll ব্যবহার হচ্ছে;
+    // Position নির্ধারণে Roll বা Total Mark কোনো প্রভাব ফেলবে না।
+    return (int)$a['student']['roll_number']
+        <=> (int)$b['student']['roll_number'];
 });
 
 $position_by_student_id = [];
-foreach($ranked_pages as $rank_index => $ranked_page) {
-    $position_by_student_id[(int)$ranked_page['student']['id']] = $rank_index + 1;
+
+$current_position = 0;
+$previous_fail_status = null;
+$previous_gpa = null;
+
+foreach($ranked_pages as $ranked_page) {
+    $current_fail_status = (bool)$ranked_page['is_fail'];
+    $current_gpa = round(
+        (float)$ranked_page['calculated_gpa'],
+        2
+    );
+
+    /*
+     * Dense Ranking:
+     * একই Pass/Fail group + একই GPA হলে একই Position।
+     * GPA change হলে Position 1 করে বাড়বে।
+     */
+    if(
+        $previous_fail_status === null
+        ||
+        $current_fail_status !== $previous_fail_status
+        ||
+        $current_gpa !== $previous_gpa
+    ) {
+        $current_position++;
+    }
+
+    $position_by_student_id[
+        (int)$ranked_page['student']['id']
+    ] = $current_position;
+
+    $previous_fail_status = $current_fail_status;
+    $previous_gpa = $current_gpa;
 }
 
 // Single/selected roll অনুযায়ী শুধু প্রয়োজনীয় page render হবে।
@@ -944,18 +1555,110 @@ foreach($student_result_pages as $page_data):
     extract($page_data);
 
     $position_number = $position_by_student_id[(int)$student['id']] ?? 0;
-    $position_text = ordinalPosition($position_number);
+
+    /*
+    |--------------------------------------------------------------------------
+    | FINAL POSITION DISPLAY RULE
+    |--------------------------------------------------------------------------
+    | Final L.G = F হলে Position দেখাবে না।
+    | সেখানে সরাসরি "Fail" দেখাবে।
+    | Pass student হলে আগের GPA-based position থাকবে।
+    |--------------------------------------------------------------------------
+    */
+    if(
+        !empty($is_fail)
+        ||
+        strtoupper((string)$final_lg) === 'F'
+    ) {
+        $position_text = 'Fail';
+    } else {
+        $position_text = ordinalPosition(
+            $position_number
+        );
+    }
+
+    // Physical Education/Health and Career Education stay excluded from
+    // final calculation, but are displayed in a separate table below.
+    $main_rows = array_values(array_filter(
+        $rows,
+        function($row) {
+            $name =
+                normalizeSubjectName(
+                    $row['name'] ?? ''
+                );
+
+            $isRealExtra = (
+                strpos(
+                    $name,
+                    'physical education'
+                ) !== false
+                ||
+                strpos(
+                    $name,
+                    'career education'
+                ) !== false
+            );
+
+            return !$isRealExtra;
+        }
+    ));
+
+    $extra_rows = array_values(array_filter(
+        $rows,
+        function($row) {
+            if (empty($row['is_extra'])) {
+                return false;
+            }
+
+            $name =
+                normalizeSubjectName(
+                    $row['name'] ?? ''
+                );
+
+            return (
+                strpos(
+                    $name,
+                    'physical education'
+                ) !== false
+                ||
+                strpos(
+                    $name,
+                    'career education'
+                ) !== false
+            );
+        }
+    ));
+
+    /*
+    |--------------------------------------------------------------------------
+    | OPTIONAL NOTE DISPLAY
+    |--------------------------------------------------------------------------
+    | শুধু $has_optional_subject-এর উপর নির্ভর করবে না।
+    | Student-এর optional_subject_id থাকলেও note দেখাবে।
+    |--------------------------------------------------------------------------
+    */
+    $show_optional_note = (
+        !empty($has_optional_subject)
+        ||
+        (int)($student['optional_subject_id'] ?? 0) > 0
+        ||
+        (float)$optional_bonus_mark > 0
+        ||
+        (float)$optional_bonus_gp > 0
+    );
 ?>
 
+<!-- Group Filter: <?= htmlspecialchars((string)$stu_group, ENT_QUOTES, 'UTF-8') ?> | Section: <?= htmlspecialchars((string)($student['section'] ?? ''), ENT_QUOTES, 'UTF-8') ?> -->
 <div class="page-container">
     <div class="content-area">
         <div class="top-header">
-            <div class="logo-box">
-                <img src="../assets/logo.png" alt="School Logo">
-            </div>
+            <div></div>
             <div class="school-box">
                 <div class="school-name">BM UNION SCHOOL &amp; COLLEGE</div>
                 <div class="school-address">Bandar, Narayanganj</div>
+                <div class="logo-box">
+                    <img src="../assets/logo.png" alt="School Logo">
+                </div>
                 <div class="transcript-title">ACADEMIC TRANSCRIPT</div>
                 <div class="exam-badge"><?= $exam_title ?></div>
             </div>
@@ -989,7 +1692,13 @@ foreach($student_result_pages as $page_data):
                 <td class="label">Student ID:</td>
                 <td class="value"><?= $student['id'] ?></td>
                 <td class="right-label">Class:</td>
-                <td class="right-value"><?= $student['class'] ?> (<?= $group_display ?>)</td>
+                <td class="right-value">
+                    <?= $student['class'] ?>
+                    (<?= $group_display ?>)
+                    <?php if (!empty($student['section'])): ?>
+                        - <?= htmlspecialchars((string)$student['section'], ENT_QUOTES, 'UTF-8') ?>
+                    <?php endif; ?>
+                </td>
             </tr>
             <tr>
                 <td class="label">Working Days:</td>
@@ -1016,7 +1725,7 @@ foreach($student_result_pages as $page_data):
                     </tr>
                 </thead>
                 <tbody>
-                    <?php foreach($rows as $r): ?>
+                    <?php foreach($main_rows as $r): ?>
                         <?php if($r['is_merged']): ?>
                             <tr>
                                 <td class="text-start"><?= $r['name'] ?></td> <td><?= $r['fm'] ?></td> 
@@ -1056,7 +1765,7 @@ foreach($student_result_pages as $page_data):
                 <tr style="background:#f9f9f9; font-weight:bold;">
                     <td colspan="<?= ($is_senior || $result_type!='grand_final') ? 5 : 8 ?>" style="text-align:right; padding-right:15px; vertical-align: middle; font-size:16px;">
                         TOTAL RESULT:
-                        <?php if($has_optional_subject): ?>
+                        <?php if($show_optional_note): ?>
                             <br><span class="optional-note">
                                 (Main: <?= $total_marks_obtained ?> + Opt Bonus: <?= $optional_bonus_mark ?>)
                             </span>
@@ -1087,6 +1796,25 @@ foreach($student_result_pages as $page_data):
             </tfoot>
         </table>
 
+        <?php if(!empty($extra_rows)): ?>
+            <table class="extra-subject-table">
+                <thead>
+                    <tr>
+                        <th>Extra Subject</th>
+                        <th width="28%">Marks</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach($extra_rows as $extra): ?>
+                        <tr>
+                            <td><?= htmlspecialchars((string)$extra['name'], ENT_QUOTES, 'UTF-8') ?></td>
+                            <td><?= (int)round((float)$extra['total']) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        <?php endif; ?>
+
         <div class="result-summary">
             <div class="result-summary-item">
                 <div class="result-summary-label">Position</div>
@@ -1098,6 +1826,7 @@ foreach($student_result_pages as $page_data):
                 <div class="result-summary-value"><?= $result_comment ?></div>
             </div>
         </div>
+
         </div>
     </div>
 
@@ -1105,9 +1834,9 @@ foreach($student_result_pages as $page_data):
         <div class="signatures">
             <div class="signature-box">Class Teacher</div>
             <div class="signature-box">Guardian</div>
-            <div class="signature-box">Headmaster</div>
+            <div class="signature-box">Principal</div>
         </div>
-        <div class="footer">Generated on: <?= date('d-M-Y h:i A') ?> | BM Union School IT System</div>
+        <div class="footer">Generated on: <?= date('d-M-Y h:i A') ?> | BMSHEBA IT SYSTEM | Developed By- Yusuf Abdullah Harun</div>
     </div>
 </div>
 

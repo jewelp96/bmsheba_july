@@ -558,152 +558,1857 @@ if ($is_admin) {
 
 // =======================================================================
 // রেজাল্ট প্রসেসিং ফাংশন
+// Marksheet-এর calculation rule-এর সাথে synchronized.
 // =======================================================================
-function processStudentResult($student_id, $exam_id, $prev_exam_id, $result_type, $pdo_result) {
-    
-    $marks = [];
 
-    if ($result_type == 'grand_final' && !empty($prev_exam_id)) {
-        // ১. গ্র্যান্ড ফাইনাল লজিক
-        $sql = "SELECT m.*, 
-                s.subject_name, s.full_mark,
-                s.wr_pass, s.mcq_pass, s.prac_pass, s.is_combined_pass 
-                FROM marks m 
-                JOIN subjects s ON m.subject_id = s.id 
-                WHERE m.student_id = ? AND m.exam_id IN (?, ?)";
-        
-        $stmt = $pdo_result->prepare($sql);
-        $stmt->execute([$student_id, $exam_id, $prev_exam_id]);
-        $raw_marks = $stmt->fetchAll(PDO::FETCH_ASSOC);
+function meritResultGradePoint($mark, $fullMark): float
+{
+    $mark = (float) $mark;
+    $fullMark = (float) $fullMark;
 
-        // মার্কস মার্জ করা
-        $merged_marks = [];
-        foreach ($raw_marks as $row) {
-            $sub_id = $row['subject_id'];
-            
-            if (!isset($merged_marks[$sub_id])) {
-                $merged_marks[$sub_id] = $row;
-                $merged_marks[$sub_id]['written_mark'] = 0;
-                $merged_marks[$sub_id]['mcq_mark'] = 0;
-                $merged_marks[$sub_id]['practical_mark'] = 0;
-                $merged_marks[$sub_id]['total_mark'] = 0;
-                $merged_marks[$sub_id]['full_mark'] = 0;
-                $merged_marks[$sub_id]['wr_pass'] = 0;
-                $merged_marks[$sub_id]['mcq_pass'] = 0;
-                $merged_marks[$sub_id]['prac_pass'] = 0;
+    if ($fullMark <= 0) {
+        return 0.00;
+    }
+
+    $percent = ($mark / $fullMark) * 100;
+
+    if ($percent >= 80) return 5.00;
+    if ($percent >= 70) return 4.00;
+    if ($percent >= 60) return 3.50;
+    if ($percent >= 50) return 3.00;
+    if ($percent >= 40) return 2.00;
+    if ($percent >= 33) return 1.00;
+
+    return 0.00;
+}
+
+function meritResultLetterGrade(
+    $mark,
+    $fullMark
+): string {
+    $gp = meritResultGradePoint(
+        $mark,
+        $fullMark
+    );
+
+    if ($gp >= 5.00) return 'A+';
+    if ($gp >= 4.00) return 'A';
+    if ($gp >= 3.50) return 'A-';
+    if ($gp >= 3.00) return 'B';
+    if ($gp >= 2.00) return 'C';
+    if ($gp >= 1.00) return 'D';
+
+    return 'F';
+}
+
+function meritResultFinalGrade(
+    bool $isFail,
+    float $gpa
+): string {
+    if ($isFail) {
+        return 'F';
+    }
+
+    if ($gpa >= 5.00) return 'A+';
+    if ($gpa >= 4.00) return 'A';
+    if ($gpa >= 3.50) return 'A-';
+    if ($gpa >= 3.00) return 'B';
+    if ($gpa >= 2.00) return 'C';
+    if ($gpa >= 1.00) return 'D';
+
+    return 'F';
+}
+
+function meritResultCalculationMark($value): float
+{
+    return ((float) $value === -1.0)
+        ? 0.0
+        : (float) $value;
+}
+
+function meritResultHasAbsent($row): bool
+{
+    if (!is_array($row)) {
+        return false;
+    }
+
+    foreach (
+        [
+            'written_mark',
+            'mcq_mark',
+            'practical_mark',
+        ]
+        as $field
+    ) {
+        if (
+            isset($row[$field]) &&
+            (float) $row[$field] === -1.0
+        ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function meritResultSubjectName($name): string
+{
+    $name = strtolower(
+        trim((string) $name)
+    );
+
+    $name = str_replace(
+        ['&', '_'],
+        [' and ', ' '],
+        $name
+    );
+
+    return (string) preg_replace(
+        '/\s+/',
+        ' ',
+        $name
+    );
+}
+
+function meritResultContainsAny(
+    $subjectName,
+    array $keywords
+): bool {
+    $subjectName =
+        meritResultSubjectName(
+            $subjectName
+        );
+
+    foreach ($keywords as $keyword) {
+        if (
+            strpos(
+                $subjectName,
+                strtolower($keyword)
+            ) !== false
+        ) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function meritResultPairInfo($subjectName): ?array
+{
+    $clean = strtolower(
+        preg_replace(
+            '/[^a-zA-Z0-9]/',
+            '',
+            (string)$subjectName
+        )
+    );
+
+    $group = null;
+
+    if (strpos($clean, 'bangla') === 0) {
+        $group = 'bangla';
+    } elseif (strpos($clean, 'english') === 0) {
+        $group = 'english';
+    }
+
+    if ($group === null) {
+        return null;
+    }
+
+    $partText = str_replace(
+        [$group, 'paper', 'subject'],
+        '',
+        $clean
+    );
+
+    if (preg_match('/(2nd|second|ii|2)$/', $partText)) {
+        return ['group' => $group, 'part' => 2];
+    }
+
+    if (preg_match('/(1st|first|i|1)$/', $partText)) {
+        return ['group' => $group, 'part' => 1];
+    }
+
+    return null;
+}
+
+function meritResultCombinedGroupLabel(string $group): string
+{
+    if ($group === 'bangla') return 'Bangla';
+    if ($group === 'english') return 'English';
+
+    return ucfirst($group);
+}
+
+function meritResultNormalizeCombinedFailList(array $failSubjects): array
+{
+    $cleaned = [];
+    $banglaFailed = false;
+    $englishFailed = false;
+
+    foreach ($failSubjects as $subjectName) {
+        $pairInfo = meritResultPairInfo($subjectName);
+
+        if ($pairInfo) {
+            if ($pairInfo['group'] === 'bangla') {
+                $banglaFailed = true;
+                continue;
             }
 
-            $merged_marks[$sub_id]['written_mark'] += $row['written_mark'];
-            $merged_marks[$sub_id]['mcq_mark'] += $row['mcq_mark'];
-            $merged_marks[$sub_id]['practical_mark'] += $row['practical_mark'];
-            $merged_marks[$sub_id]['total_mark'] += $row['total_mark'];
-            $merged_marks[$sub_id]['full_mark'] += $row['full_mark'];
-            $merged_marks[$sub_id]['wr_pass'] += $row['wr_pass'];
-            $merged_marks[$sub_id]['mcq_pass'] += $row['mcq_pass'];
-            $merged_marks[$sub_id]['prac_pass'] += $row['prac_pass'];
+            if ($pairInfo['group'] === 'english') {
+                $englishFailed = true;
+                continue;
+            }
         }
-        $marks = array_values($merged_marks);
 
-    } else {
-        // ২. সিঙ্গেল রেজাল্ট লজিক
-        $sql = "SELECT m.*, 
-                s.subject_name, s.full_mark,
-                s.wr_pass, s.mcq_pass, s.prac_pass, s.is_combined_pass 
-                FROM marks m 
-                JOIN subjects s ON m.subject_id = s.id 
-                WHERE m.student_id = ? AND m.exam_id = ?";
-        $stmt = $pdo_result->prepare($sql);
-        $stmt->execute([$student_id, $exam_id]);
-        $marks = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $normalized = strtolower(trim((string)$subjectName));
+
+        if ($normalized === 'bangla') {
+            $banglaFailed = true;
+            continue;
+        }
+
+        if ($normalized === 'english') {
+            $englishFailed = true;
+            continue;
+        }
+
+        if (trim((string)$subjectName) !== '') {
+            $cleaned[] = (string)$subjectName;
+        }
     }
 
-    if (empty($marks)) return null;
+    if ($banglaFailed) $cleaned[] = 'Bangla';
+    if ($englishFailed) $cleaned[] = 'English';
 
-    $total_gp = 0;
-    $total_marks = 0;
-    $failed_subjects = 0;
-    $fail_subject_names = [];
+    return array_values(array_unique($cleaned));
+}
 
-    // ৩. গ্রেড ক্যালকুলেশন
-    foreach ($marks as $key => $m) {
-        $final_grade = 'F'; $final_gp = 0.00; $is_comp_fail = false;
-        $is_combined = isset($m['is_combined_pass']) ? (int)$m['is_combined_pass'] : 0;
 
-        if ($is_combined == 1) {
-            $total_pass = $m['wr_pass'] + $m['mcq_pass'] + $m['prac_pass'];
-            if ($m['total_mark'] < $total_pass) $is_comp_fail = true;
-        } else {
-            if ($m['wr_pass'] > 0 && $m['written_mark'] < $m['wr_pass']) $is_comp_fail = true;
-            if ($m['mcq_pass'] > 0 && $m['mcq_mark'] < $m['mcq_pass']) $is_comp_fail = true;
-            if ($m['prac_pass'] > 0 && $m['practical_mark'] < $m['prac_pass']) $is_comp_fail = true;
-        }
+function meritResultIsJuniorExtra(
+    $subjectName
+): bool {
+    $name =
+        meritResultSubjectName(
+            $subjectName
+        );
 
-        if (!$is_comp_fail && $m['full_mark'] > 0) {
-            $pct = ($m['total_mark'] / $m['full_mark']) * 100;
-            $stmt_g = $pdo_result->prepare("SELECT * FROM grading_system WHERE :p BETWEEN min_mark AND max_mark LIMIT 1");
-            $stmt_g->execute([':p' => round($pct)]);
-            $res = $stmt_g->fetch(PDO::FETCH_ASSOC);
-            if ($res) { $final_grade = $res['letter_grade']; $final_gp = $res['grade_point']; }
-        }
-        $marks[$key]['letter_grade'] = $final_grade;
-        $marks[$key]['grade_point'] = $final_gp;
+    return (
+        strpos(
+            $name,
+            'physical education'
+        ) !== false
+        ||
+        strpos(
+            $name,
+            'agriculture'
+        ) !== false
+        ||
+        strpos(
+            $name,
+            'agri studies'
+        ) !== false
+        ||
+        $name === 'agri'
+    );
+}
+
+function meritResultIsSeniorExtra(
+    $subjectName
+): bool {
+    $name =
+        meritResultSubjectName(
+            $subjectName
+        );
+
+    return (
+        strpos(
+            $name,
+            'physical education'
+        ) !== false
+        ||
+        strpos(
+            $name,
+            'career education'
+        ) !== false
+    );
+}
+
+function meritResultOptionalKey(
+    $subjectName
+): string {
+    $name = strtolower(
+        trim((string) $subjectName)
+    );
+
+    $compact = preg_replace(
+        '/[^a-z0-9]/',
+        '',
+        $name
+    );
+
+    if (
+        strpos(
+            $compact,
+            'biology'
+        ) !== false
+    ) {
+        return 'biology';
     }
 
-    // ৪. মার্জ লজিক (Bangla/English)
-    $merge_rules = [
-        'Bangla' => ['Bangla-1st', 'Bangla-1st paper', 'Bangla -2nd', 'Bangla-2nd'], 
-        'English' => ['English-1st', 'English-2nd']
-    ];
+    if (
+        strpos(
+            $compact,
+            'highermath'
+        ) !== false
+        ||
+        strpos(
+            $compact,
+            'highermathematics'
+        ) !== false
+    ) {
+        return 'highermath';
+    }
 
-    foreach ($merge_rules as $grp => $subs) {
-        $idx = []; $tot = 0; $cnt = 0;
-        $pass_target = ($result_type == 'grand_final') ? 100 : 50;
+    if (
+        strpos(
+            $compact,
+            'agriculture'
+        ) !== false
+        ||
+        strpos(
+            $compact,
+            'agristudies'
+        ) !== false
+        ||
+        $compact === 'agri'
+    ) {
+        return 'agriculture';
+    }
 
-        foreach ($marks as $k => $v) {
-            if (in_array(trim($v['subject_name']), $subs)) { $idx[] = $k; $tot += $v['total_mark']; $cnt++; }
+    return '';
+}
+
+function meritResultSeniorGroupFromSection(
+    $sectionName
+): string {
+    $key = strtoupper(
+        preg_replace(
+            '/[^A-Z0-9]/i',
+            '',
+            trim((string) $sectionName)
+        )
+    );
+
+    if (
+        in_array(
+            $key,
+            ['SCA1', 'SCA2'],
+            true
+        )
+    ) {
+        return 'Science';
+    }
+
+    if (
+        in_array(
+            $key,
+            ['BSA', 'BSB', 'BSC'],
+            true
+        )
+    ) {
+        return 'Commerce';
+    }
+
+    if (
+        strpos($key, 'HUM') === 0
+        ||
+        strpos($key, 'ART') === 0
+        ||
+        strpos($key, 'HUMAN') === 0
+    ) {
+        return 'Arts';
+    }
+
+    return 'Common';
+}
+
+function meritResultSeniorSubjectAllowed(
+    $subjectName,
+    $studentGroup
+): bool {
+    $normalized =
+        meritResultSubjectName(
+            $subjectName
+        );
+
+    // Common subjects.
+    if (
+        meritResultContainsAny(
+            $normalized,
+            [
+                'bangla-i',
+                'bangla-ii',
+                'bangla-1',
+                'bangla-2',
+                'bangla 1',
+                'bangla 2',
+                'bangla-1st',
+                'bangla-2nd',
+
+                'english-i',
+                'english-ii',
+                'english-1',
+                'english-2',
+                'english 1',
+                'english 2',
+                'english-1st',
+                'english-2nd',
+
+                'ict',
+                'information and communication technology',
+
+                'religion',
+                'islam',
+                'hindu',
+                'buddhist',
+                'christian',
+
+                'physical education',
+                'career education',
+            ]
+        )
+    ) {
+        return true;
+    }
+
+    if (
+        in_array(
+            $normalized,
+            [
+                'math',
+                'mathematic',
+                'mathematics',
+            ],
+            true
+        )
+    ) {
+        return true;
+    }
+
+    if ($studentGroup === 'Science') {
+        return meritResultContainsAny(
+            $normalized,
+            [
+                'bgs',
+                'bangladesh and global',
+                'higher math',
+                'higher mathematics',
+                'biology',
+                'chemistry',
+                'physics',
+            ]
+        );
+    }
+
+    if ($studentGroup === 'Commerce') {
+        return meritResultContainsAny(
+            $normalized,
+            [
+                'science',
+                'general science',
+                'accounting',
+                'business entrepreneurship',
+                'entrepreneurship',
+                'finance and banking',
+                'finance',
+                'banking',
+                'agri studies',
+                'agriculture',
+                'agri',
+            ]
+        );
+    }
+
+    if ($studentGroup === 'Arts') {
+        return meritResultContainsAny(
+            $normalized,
+            [
+                'science',
+                'general science',
+                'history',
+                'civics',
+                'geography',
+                'agri studies',
+                'agriculture',
+                'agri',
+            ]
+        );
+    }
+
+    return false;
+}
+
+function meritResultCheckSubjectPass(
+    $wr,
+    $wrPass,
+    $mcq,
+    $mcqPass,
+    $prac,
+    $pracPass,
+    $isCombined
+): bool {
+    $wr = (float) $wr;
+    $mcq = (float) $mcq;
+    $prac = (float) $prac;
+
+    $wrPass = (float) $wrPass;
+    $mcqPass = (float) $mcqPass;
+    $pracPass = (float) $pracPass;
+
+    if ((int) $isCombined === 1) {
+        return (
+            ($wr + $mcq + $prac)
+            >=
+            ($wrPass + $mcqPass + $pracPass)
+        );
+    }
+
+    if (
+        $wrPass > 0 &&
+        $wr < $wrPass
+    ) {
+        return false;
+    }
+
+    if (
+        $mcqPass > 0 &&
+        $mcq < $mcqPass
+    ) {
+        return false;
+    }
+
+    if (
+        $pracPass > 0 &&
+        $prac < $pracPass
+    ) {
+        return false;
+    }
+
+    return true;
+}
+
+function meritResultLoadMark(
+    PDO $pdoResult,
+    int $studentId,
+    int $subjectId,
+    int $examId
+) {
+    if ($examId < 1) {
+        return null;
+    }
+
+    $stmt = $pdoResult->prepare(
+        "SELECT *
+         FROM marks
+         WHERE student_id = ?
+           AND subject_id = ?
+           AND exam_id = ?
+         ORDER BY id DESC
+         LIMIT 1"
+    );
+
+    $stmt->execute([
+        $studentId,
+        $subjectId,
+        $examId,
+    ]);
+
+    $row = $stmt->fetch(
+        PDO::FETCH_ASSOC
+    );
+
+    return $row ?: null;
+}
+
+function meritResultMarkHasActualValue(
+    $row
+): bool {
+    if (!is_array($row)) {
+        return false;
+    }
+
+    foreach (
+        [
+            'written_mark',
+            'mcq_mark',
+            'practical_mark',
+            'total_mark',
+        ]
+        as $field
+    ) {
+        if (
+            array_key_exists(
+                $field,
+                $row
+            )
+            &&
+            (float) $row[$field] != 0.0
+        ) {
+            return true;
         }
-        if ($cnt == 2 && $tot >= $pass_target) {
-            foreach ($idx as $i) {
-                if ($marks[$i]['letter_grade'] == 'F') { 
-                    $marks[$i]['letter_grade'] = 'D'; $marks[$i]['grade_point'] = 1.00; 
+    }
+
+    return false;
+}
+
+function meritResultLoadSeniorMark(
+    PDO $pdoResult,
+    int $studentId,
+    int $examId,
+    array $subject,
+    bool $isOptionalCandidate
+) {
+    $exact = meritResultLoadMark(
+        $pdoResult,
+        $studentId,
+        (int) $subject['id'],
+        $examId
+    );
+
+    if (
+        !$isOptionalCandidate
+        ||
+        meritResultMarkHasActualValue(
+            $exact
+        )
+    ) {
+        return $exact;
+    }
+
+    $wantedKey =
+        meritResultOptionalKey(
+            $subject['subject_name']
+            ?? ''
+        );
+
+    if ($wantedKey === '') {
+        return $exact;
+    }
+
+    $stmt = $pdoResult->prepare(
+        "SELECT
+            m.*,
+            s.subject_name AS source_subject_name
+         FROM marks m
+         INNER JOIN subjects s
+            ON s.id = m.subject_id
+         WHERE m.student_id = ?
+           AND m.exam_id = ?
+         ORDER BY m.id DESC"
+    );
+
+    $stmt->execute([
+        $studentId,
+        $examId,
+    ]);
+
+    foreach (
+        $stmt->fetchAll(
+            PDO::FETCH_ASSOC
+        )
+        as $candidate
+    ) {
+        if (
+            meritResultOptionalKey(
+                $candidate[
+                    'source_subject_name'
+                ]
+                ?? ''
+            ) !== $wantedKey
+        ) {
+            continue;
+        }
+
+        if (
+            !meritResultMarkHasActualValue(
+                $candidate
+            )
+        ) {
+            continue;
+        }
+
+        return $candidate;
+    }
+
+    return $exact;
+}
+
+function meritResultComponentValue(
+    $row,
+    string $field
+): float {
+    if (
+        !is_array($row)
+        ||
+        !isset($row[$field])
+        ||
+        $row[$field] === ''
+    ) {
+        return 0.0;
+    }
+
+    return (float) $row[$field];
+}
+
+/*
+|--------------------------------------------------------------------------
+| FINAL MERIT CALCULATION
+|--------------------------------------------------------------------------
+| Class 6-8 এবং Class 9-10 marksheet-এর একই নিয়ম follow করবে।
+|--------------------------------------------------------------------------
+*/
+function processStudentResult(
+    array $student,
+    int $examId,
+    $prevExamId,
+    string $resultType,
+    PDO $pdoResult
+) {
+    $studentId =
+        (int) ($student['id'] ?? 0);
+
+    $className =
+        trim(
+            (string) (
+                $student['class']
+                ?? ''
+            )
+        );
+
+    $classNumber =
+        meritClassNumber(
+            $className
+        );
+
+    if (
+        $studentId < 1
+        ||
+        !in_array(
+            $classNumber,
+            [6, 7, 8, 9, 10],
+            true
+        )
+    ) {
+        return null;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Load current class subjects
+    |--------------------------------------------------------------------------
+    */
+    $subjectStmt =
+        $pdoResult->prepare(
+            "SELECT *
+             FROM subjects
+             WHERE
+                (
+                    TRIM(CAST(class_name AS CHAR)) = ?
+                    OR
+                    CAST(class_name AS UNSIGNED) = ?
+                )
+             ORDER BY id ASC"
+        );
+
+    $subjectStmt->execute([
+        (string) $classNumber,
+        $classNumber,
+    ]);
+
+    $subjects =
+        $subjectStmt->fetchAll(
+            PDO::FETCH_ASSOC
+        );
+
+    if (!$subjects) {
+        return null;
+    }
+
+    // ==============================================================
+    // CLASS 6-8: exact junior marksheet rule
+    // ==============================================================
+    if (
+        in_array(
+            $classNumber,
+            [6, 7, 8],
+            true
+        )
+    ) {
+        $processed = [];
+
+        $totalMarks = 0.0;
+        $totalGp = 0.0;
+        $isFail = false;
+
+        $failSubjects = [];
+
+        foreach ($subjects as $subject) {
+            $subjectId =
+                (int) $subject['id'];
+
+            if (
+                in_array(
+                    $subjectId,
+                    $processed,
+                    true
+                )
+            ) {
+                continue;
+            }
+
+            $current =
+                meritResultLoadMark(
+                    $pdoResult,
+                    $studentId,
+                    $subjectId,
+                    $examId
+                );
+
+            $previous = null;
+
+            if (
+                $resultType === 'grand_final'
+                &&
+                !empty($prevExamId)
+            ) {
+                $previous =
+                    meritResultLoadMark(
+                        $pdoResult,
+                        $studentId,
+                        $subjectId,
+                        (int) $prevExamId
+                    );
+            }
+
+            $currentWr =
+                meritResultCalculationMark(
+                    meritResultComponentValue(
+                        $current,
+                        'written_mark'
+                    )
+                );
+
+            $currentMcq =
+                meritResultCalculationMark(
+                    meritResultComponentValue(
+                        $current,
+                        'mcq_mark'
+                    )
+                );
+
+            $currentPrac =
+                meritResultCalculationMark(
+                    meritResultComponentValue(
+                        $current,
+                        'practical_mark'
+                    )
+                );
+
+            if (
+                $resultType === 'grand_final'
+            ) {
+                if (
+                    $current &&
+                    $previous
+                ) {
+                    $wr = (
+                        $currentWr
+                        +
+                        meritResultCalculationMark(
+                            meritResultComponentValue(
+                                $previous,
+                                'written_mark'
+                            )
+                        )
+                    ) / 2;
+
+                    $mcq = (
+                        $currentMcq
+                        +
+                        meritResultCalculationMark(
+                            meritResultComponentValue(
+                                $previous,
+                                'mcq_mark'
+                            )
+                        )
+                    ) / 2;
+
+                    $prac = (
+                        $currentPrac
+                        +
+                        meritResultCalculationMark(
+                            meritResultComponentValue(
+                                $previous,
+                                'practical_mark'
+                            )
+                        )
+                    ) / 2;
+                } else {
+                    $wr = $currentWr;
+                    $mcq = $currentMcq;
+                    $prac = $currentPrac;
+                }
+
+                $subjectTotal =
+                    round(
+                        $wr + $mcq + $prac
+                    );
+            } else {
+                $wr = $currentWr;
+                $mcq = $currentMcq;
+                $prac = $currentPrac;
+
+                $subjectTotal =
+                    $wr + $mcq + $prac;
+            }
+
+            /*
+             * Bangla / English pair.
+             */
+            $pairInfo =
+                meritResultPairInfo(
+                    $subject[
+                        'subject_name'
+                    ]
+                );
+
+            $partner = null;
+            $partnerSubject = null;
+
+            if (
+                $pairInfo
+                &&
+                (int) $pairInfo['part'] === 1
+            ) {
+                foreach (
+                    $subjects
+                    as $subject2
+                ) {
+                    if (
+                        (int) $subject2['id']
+                        === $subjectId
+                    ) {
+                        continue;
+                    }
+
+                    $pairInfo2 =
+                        meritResultPairInfo(
+                            $subject2[
+                                'subject_name'
+                            ]
+                        );
+
+                    if (
+                        !$pairInfo2
+                        ||
+                        $pairInfo2['group']
+                            !==
+                            $pairInfo['group']
+                        ||
+                        (int) $pairInfo2['part']
+                            !== 2
+                    ) {
+                        continue;
+                    }
+
+                    $partnerSubject =
+                        $subject2;
+
+                    $partnerCurrent =
+                        meritResultLoadMark(
+                            $pdoResult,
+                            $studentId,
+                            (int) $subject2['id'],
+                            $examId
+                        );
+
+                    $partnerPrevious = null;
+
+                    if (
+                        $resultType
+                            === 'grand_final'
+                        &&
+                        !empty($prevExamId)
+                    ) {
+                        $partnerPrevious =
+                            meritResultLoadMark(
+                                $pdoResult,
+                                $studentId,
+                                (int) $subject2['id'],
+                                (int) $prevExamId
+                            );
+                    }
+
+                    $partnerCurrentWr =
+                        meritResultCalculationMark(
+                            meritResultComponentValue(
+                                $partnerCurrent,
+                                'written_mark'
+                            )
+                        );
+
+                    $partnerCurrentMcq =
+                        meritResultCalculationMark(
+                            meritResultComponentValue(
+                                $partnerCurrent,
+                                'mcq_mark'
+                            )
+                        );
+
+                    $partnerCurrentPrac =
+                        meritResultCalculationMark(
+                            meritResultComponentValue(
+                                $partnerCurrent,
+                                'practical_mark'
+                            )
+                        );
+
+                    if (
+                        $resultType
+                            === 'grand_final'
+                    ) {
+                        if (
+                            $partnerCurrent
+                            &&
+                            $partnerPrevious
+                        ) {
+                            $partnerWr = (
+                                $partnerCurrentWr
+                                +
+                                meritResultCalculationMark(
+                                    meritResultComponentValue(
+                                        $partnerPrevious,
+                                        'written_mark'
+                                    )
+                                )
+                            ) / 2;
+
+                            $partnerMcq = (
+                                $partnerCurrentMcq
+                                +
+                                meritResultCalculationMark(
+                                    meritResultComponentValue(
+                                        $partnerPrevious,
+                                        'mcq_mark'
+                                    )
+                                )
+                            ) / 2;
+
+                            $partnerPrac = (
+                                $partnerCurrentPrac
+                                +
+                                meritResultCalculationMark(
+                                    meritResultComponentValue(
+                                        $partnerPrevious,
+                                        'practical_mark'
+                                    )
+                                )
+                            ) / 2;
+                        } else {
+                            $partnerWr =
+                                $partnerCurrentWr;
+
+                            $partnerMcq =
+                                $partnerCurrentMcq;
+
+                            $partnerPrac =
+                                $partnerCurrentPrac;
+                        }
+
+                        $partnerTotal =
+                            round(
+                                $partnerWr
+                                +
+                                $partnerMcq
+                                +
+                                $partnerPrac
+                            );
+                    } else {
+                        $partnerWr =
+                            $partnerCurrentWr;
+
+                        $partnerMcq =
+                            $partnerCurrentMcq;
+
+                        $partnerPrac =
+                            $partnerCurrentPrac;
+
+                        $partnerTotal =
+                            $partnerWr
+                            +
+                            $partnerMcq
+                            +
+                            $partnerPrac;
+                    }
+
+                    $partner = [
+                        'current' =>
+                            $partnerCurrent,
+                        'previous' =>
+                            $partnerPrevious,
+                        'total' =>
+                            $partnerTotal,
+                    ];
+
+                    $processed[] =
+                        (int) $subject2['id'];
+
+                    break;
+                }
+            }
+
+            $processed[] = $subjectId;
+
+            if (
+                $partner &&
+                $partnerSubject
+            ) {
+                $combinedTotal =
+                    $subjectTotal
+                    +
+                    (float) $partner['total'];
+
+                $combinedFull =
+                    (float) $subject['full_mark']
+                    +
+                    (float) $partnerSubject['full_mark'];
+
+                $hasAbsent =
+                    meritResultHasAbsent(
+                        $current
+                    )
+                    ||
+                    meritResultHasAbsent(
+                        $partner['current']
+                    );
+
+                if (
+                    $resultType
+                        === 'grand_final'
+                ) {
+                    $hasAbsent =
+                        $hasAbsent
+                        ||
+                        meritResultHasAbsent(
+                            $previous
+                        )
+                        ||
+                        meritResultHasAbsent(
+                            $partner['previous']
+                        );
+                }
+
+                $gp = $hasAbsent
+                    ? 0.00
+                    : meritResultGradePoint(
+                        $combinedTotal,
+                        $combinedFull
+                    );
+
+                if (
+                    $hasAbsent
+                    ||
+                    $gp == 0.00
+                ) {
+                    $isFail = true;
+
+                    $failSubjects[] =
+                    meritResultCombinedGroupLabel(
+                        (string)$pairInfo['group']
+                    );
+                }
+
+                $totalMarks +=
+                    $combinedTotal;
+
+                $totalGp +=
+                    $gp;
+
+                continue;
+            }
+
+            /*
+             * Junior Extra Subject:
+             * Physical Education / Agriculture
+             * total, GPA, fail condition-এ যাবে না।
+             */
+            if (
+                meritResultIsJuniorExtra(
+                    $subject[
+                        'subject_name'
+                    ]
+                )
+            ) {
+                continue;
+            }
+
+            $hasAbsent =
+                meritResultHasAbsent(
+                    $current
+                );
+
+            if (
+                $resultType
+                    === 'grand_final'
+            ) {
+                $hasAbsent =
+                    $hasAbsent
+                    ||
+                    meritResultHasAbsent(
+                        $previous
+                    );
+            }
+
+            $gp = $hasAbsent
+                ? 0.00
+                : meritResultGradePoint(
+                    $subjectTotal,
+                    $subject['full_mark']
+                );
+
+            if (
+                $hasAbsent
+                ||
+                $gp == 0.00
+            ) {
+                $isFail = true;
+
+                $failSubjects[] =
+                    (string) $subject[
+                        'subject_name'
+                    ];
+            }
+
+            $totalMarks +=
+                $subjectTotal;
+
+            $totalGp +=
+                $gp;
+        }
+
+        // Marksheet exact fixed divisor.
+        $gpa = $totalGp / 7;
+
+        if ($gpa > 5.00) {
+            $gpa = 5.00;
+        }
+
+        $grade =
+            meritResultFinalGrade(
+                $isFail,
+                $gpa
+            );
+
+        $failSubjects =
+            meritResultNormalizeCombinedFailList(
+                array_values(
+                    array_filter(
+                        $failSubjects
+                    )
+                )
+            );
+
+        return [
+            'total_mark' =>
+                (int) round($totalMarks),
+            'gpa' =>
+                number_format(
+                    $gpa,
+                    2,
+                    '.',
+                    ''
+                ),
+            'grade' =>
+                $grade,
+            'fail_count' =>
+                count($failSubjects),
+            'fail_subjects' =>
+                $failSubjects,
+        ];
+    }
+
+    // ==============================================================
+    // CLASS 9-10: exact senior marksheet rule
+    // ==============================================================
+    $studentGroup =
+        meritResultSeniorGroupFromSection(
+            $student['section']
+            ?? ''
+        );
+
+    $subjects = array_values(
+        array_filter(
+            $subjects,
+            static function (
+                $subject
+            ) use (
+                $studentGroup
+            ) {
+                return
+                    meritResultSeniorSubjectAllowed(
+                        $subject[
+                            'subject_name'
+                        ],
+                        $studentGroup
+                    );
+            }
+        )
+    );
+
+    if (!$subjects) {
+        return null;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Resolve ONE effective optional subject.
+    |--------------------------------------------------------------------------
+    */
+    $savedOptionalId =
+        (int) (
+            $student[
+                'optional_subject_id'
+            ]
+            ?? 0
+        );
+
+    $effectiveOptionalId = 0;
+    $savedOptionalName = '';
+
+    if ($savedOptionalId > 0) {
+        foreach (
+            $subjects
+            as $candidate
+        ) {
+            if (
+                (int) $candidate['id']
+                === $savedOptionalId
+            ) {
+                $effectiveOptionalId =
+                    (int) $candidate['id'];
+
+                $savedOptionalName =
+                    (string) $candidate[
+                        'subject_name'
+                    ];
+
+                break;
+            }
+        }
+
+        if ($effectiveOptionalId === 0) {
+            try {
+                $stmt = $pdoResult->prepare(
+                    "SELECT subject_name
+                     FROM subjects
+                     WHERE id = ?
+                     LIMIT 1"
+                );
+
+                $stmt->execute([
+                    $savedOptionalId,
+                ]);
+
+                $savedOptionalName =
+                    (string)
+                    $stmt->fetchColumn();
+            } catch (Throwable $e) {
+                $savedOptionalName = '';
+            }
+
+            $wantedKey =
+                meritResultOptionalKey(
+                    $savedOptionalName
+                );
+
+            if ($wantedKey !== '') {
+                foreach (
+                    $subjects
+                    as $candidate
+                ) {
+                    if (
+                        meritResultOptionalKey(
+                            $candidate[
+                                'subject_name'
+                            ]
+                        ) === $wantedKey
+                    ) {
+                        $effectiveOptionalId =
+                            (int) $candidate['id'];
+
+                        break;
+                    }
                 }
             }
         }
     }
 
-    // ৫. সামারি
-    foreach ($marks as $m) {
-        $total_gp += $m['grade_point'];
-        $total_marks += $m['total_mark'];
-        if ($m['letter_grade'] == 'F') {
-            $failed_subjects++;
-            $fail_subject_names[] = $m['subject_name'];
+    $processed = [];
+
+    $mainTotal = 0.0;
+    $mainGp = 0.0;
+
+    $optionalBonusMark = 0.0;
+    $optionalBonusGp = 0.0;
+    $optionalBonusApplied = false;
+
+    $isFail = false;
+    $failSubjects = [];
+
+    foreach ($subjects as $subject) {
+        $subjectId =
+            (int) $subject['id'];
+
+        if (
+            in_array(
+                $subjectId,
+                $processed,
+                true
+            )
+        ) {
+            continue;
         }
+
+        $isOptionalCandidate = (
+            $effectiveOptionalId > 0
+            &&
+            $effectiveOptionalId
+                === $subjectId
+        );
+
+        $mark =
+            meritResultLoadSeniorMark(
+                $pdoResult,
+                $studentId,
+                $examId,
+                $subject,
+                $isOptionalCandidate
+            );
+
+        $wr =
+            meritResultComponentValue(
+                $mark,
+                'written_mark'
+            );
+
+        $mcq =
+            meritResultComponentValue(
+                $mark,
+                'mcq_mark'
+            );
+
+        $prac =
+            meritResultComponentValue(
+                $mark,
+                'practical_mark'
+            );
+
+        $total =
+            meritResultCalculationMark(
+                $wr
+            )
+            +
+            meritResultCalculationMark(
+                $mcq
+            )
+            +
+            meritResultCalculationMark(
+                $prac
+            );
+
+        $hasAbsent =
+            meritResultHasAbsent(
+                $mark
+            );
+
+        $pairInfo =
+            meritResultPairInfo(
+                $subject[
+                    'subject_name'
+                ]
+            );
+
+        $partner = null;
+        $partnerSubject = null;
+
+        if (
+            $pairInfo
+            &&
+            (int) $pairInfo['part'] === 1
+        ) {
+            foreach (
+                $subjects
+                as $subject2
+            ) {
+                if (
+                    (int) $subject2['id']
+                    === $subjectId
+                ) {
+                    continue;
+                }
+
+                $pairInfo2 =
+                    meritResultPairInfo(
+                        $subject2[
+                            'subject_name'
+                        ]
+                    );
+
+                if (
+                    !$pairInfo2
+                    ||
+                    $pairInfo2['group']
+                        !==
+                        $pairInfo['group']
+                    ||
+                    (int) $pairInfo2['part']
+                        !== 2
+                ) {
+                    continue;
+                }
+
+                $partnerSubject =
+                    $subject2;
+
+                $partnerMark =
+                    meritResultLoadMark(
+                        $pdoResult,
+                        $studentId,
+                        (int) $subject2['id'],
+                        $examId
+                    );
+
+                $partnerWr =
+                    meritResultComponentValue(
+                        $partnerMark,
+                        'written_mark'
+                    );
+
+                $partnerMcq =
+                    meritResultComponentValue(
+                        $partnerMark,
+                        'mcq_mark'
+                    );
+
+                $partnerPrac =
+                    meritResultComponentValue(
+                        $partnerMark,
+                        'practical_mark'
+                    );
+
+                $partnerTotal =
+                    meritResultCalculationMark(
+                        $partnerWr
+                    )
+                    +
+                    meritResultCalculationMark(
+                        $partnerMcq
+                    )
+                    +
+                    meritResultCalculationMark(
+                        $partnerPrac
+                    );
+
+                $partner = [
+                    'mark' =>
+                        $partnerMark,
+                    'wr' =>
+                        $partnerWr,
+                    'mcq' =>
+                        $partnerMcq,
+                    'prac' =>
+                        $partnerPrac,
+                    'total' =>
+                        $partnerTotal,
+                ];
+
+                $processed[] =
+                    (int) $subject2['id'];
+
+                break;
+            }
+        }
+
+        $processed[] =
+            $subjectId;
+
+        if (
+            $partner &&
+            $partnerSubject
+        ) {
+            $combinedTotal =
+                $total
+                +
+                (float) $partner['total'];
+
+            $combinedFull =
+                (float) $subject['full_mark']
+                +
+                (float) $partnerSubject['full_mark'];
+
+            $isSubjectFail =
+                $hasAbsent
+                ||
+                meritResultHasAbsent(
+                    $partner['mark']
+                );
+
+            $totalWr =
+                meritResultCalculationMark(
+                    $wr
+                )
+                +
+                meritResultCalculationMark(
+                    $partner['wr']
+                );
+
+            $totalMcq =
+                meritResultCalculationMark(
+                    $mcq
+                )
+                +
+                meritResultCalculationMark(
+                    $partner['mcq']
+                );
+
+            if (
+                $pairInfo['group']
+                === 'bangla'
+            ) {
+                if (
+                    $totalMcq < 20
+                    ||
+                    $totalWr < 46
+                ) {
+                    $isSubjectFail = true;
+                }
+            } elseif (
+                $pairInfo['group']
+                === 'english'
+            ) {
+                if (
+                    $combinedTotal < 66
+                ) {
+                    $isSubjectFail = true;
+                }
+            }
+
+            $gp = $isSubjectFail
+                ? 0.00
+                : meritResultGradePoint(
+                    $combinedTotal,
+                    $combinedFull
+                );
+
+            if (
+                $isSubjectFail
+                ||
+                $gp == 0.00
+            ) {
+                $isFail = true;
+
+                $failSubjects[] =
+                    meritResultCombinedGroupLabel(
+                        (string)$pairInfo['group']
+                    );
+            }
+
+            $mainTotal +=
+                $combinedTotal;
+
+            $mainGp +=
+                $gp;
+
+            continue;
+        }
+
+        $subjectName =
+            (string) $subject[
+                'subject_name'
+            ];
+
+        $isExtra =
+            meritResultIsSeniorExtra(
+                $subjectName
+            );
+
+        $isOptional = (
+            !$isExtra
+            &&
+            $isOptionalCandidate
+        );
+
+        $isSubjectFail =
+            $hasAbsent
+            ||
+            !meritResultCheckSubjectPass(
+                meritResultCalculationMark(
+                    $wr
+                ),
+                $subject[
+                    'wr_pass'
+                ]
+                ?? 0,
+                meritResultCalculationMark(
+                    $mcq
+                ),
+                $subject[
+                    'mcq_pass'
+                ]
+                ?? 0,
+                meritResultCalculationMark(
+                    $prac
+                ),
+                $subject[
+                    'prac_pass'
+                ]
+                ?? 0,
+                $subject[
+                    'is_combined_pass'
+                ]
+                ?? 0
+            );
+
+        $gp = $isSubjectFail
+            ? 0.00
+            : meritResultGradePoint(
+                $total,
+                $subject[
+                    'full_mark'
+                ]
+            );
+
+        /*
+         * Marksheet behaviour:
+         * Optional subject-এ Absent থাকলে overall fail.
+         * Component fail (কিন্তু absent নয়) হলে bonus 0,
+         * কিন্তু optional fail main result fail করবে না।
+         */
+        if ($hasAbsent) {
+            $isFail = true;
+
+            if (!$isExtra) {
+                $failSubjects[] =
+                    $subjectName;
+            }
+        }
+
+        if ($isExtra) {
+            // Physical/Career:
+            // final total/GPA/fail-এ গণনা হবে না।
+            continue;
+        }
+
+        if ($isOptional) {
+            if (!$optionalBonusApplied) {
+                if (!$isSubjectFail) {
+                    $optionalBonusMark =
+                        max(
+                            0,
+                            $total - 40
+                        );
+
+                    $optionalBonusGp =
+                        max(
+                            0,
+                            $gp - 2.00
+                        );
+                } else {
+                    $optionalBonusMark =
+                        0.00;
+
+                    $optionalBonusGp =
+                        0.00;
+                }
+
+                $optionalBonusApplied =
+                    true;
+            }
+
+            continue;
+        }
+
+        if (
+            $isSubjectFail
+            ||
+            $gp == 0.00
+        ) {
+            $isFail = true;
+
+            $failSubjects[] =
+                $subjectName;
+        }
+
+        $mainTotal +=
+            $total;
+
+        $mainGp +=
+            $gp;
     }
 
-    $count = count($marks);
-    $gpa = ($count > 0) ? $total_gp / $count : 0;
-    
-    if ($failed_subjects > 0) {
-        $gpa = 0.00; $grade = 'F';
-    } else {
-        if ($gpa >= 5) $grade = 'A+';
-        elseif ($gpa >= 4) $grade = 'A';
-        elseif ($gpa >= 3.5) $grade = 'A-';
-        elseif ($gpa >= 3) $grade = 'B';
-        elseif ($gpa >= 2) $grade = 'C';
-        elseif ($gpa >= 1) $grade = 'D';
-        else $grade = 'F';
+    $finalTotal =
+        $mainTotal
+        +
+        $optionalBonusMark;
+
+    $totalGp =
+        $mainGp
+        +
+        $optionalBonusGp;
+
+    // Marksheet fixed divisor for Class 9-10.
+    $gpa =
+        $totalGp / 9;
+
+    if ($gpa > 5.00) {
+        $gpa = 5.00;
     }
+
+    $grade =
+        meritResultFinalGrade(
+            $isFail,
+            $gpa
+        );
+
+    $failSubjects =
+            meritResultNormalizeCombinedFailList(
+                array_values(
+                    array_filter(
+                        $failSubjects
+                    )
+                )
+            );
 
     return [
-        'total_mark' => $total_marks,
-        'gpa' => number_format($gpa, 2),
-        'grade' => $grade,
-        'fail_count' => $failed_subjects,
-        'fail_subjects' => $fail_subject_names
+        'total_mark' =>
+            (int) round($finalTotal),
+        'gpa' =>
+            number_format(
+                $gpa,
+                2,
+                '.',
+                ''
+            ),
+        'grade' =>
+            $grade,
+        'fail_count' =>
+            count($failSubjects),
+        'fail_subjects' =>
+            $failSubjects,
     ];
 }
+
 ?>
 
 <div class="container-fluid mt-4">
@@ -916,7 +2621,13 @@ function processStudentResult($student_id, $exam_id, $prev_exam_id, $result_type
         $processed_data = [];
 
         foreach($students as $stu) {
-            $res = processStudentResult($stu['id'], $exam_id, $prev_exam_id, $result_type, $pdo_result);
+            $res = processStudentResult(
+                $stu,
+                $exam_id,
+                $prev_exam_id,
+                $result_type,
+                $pdo_result
+            );
             if($res) {
                 $stu['result'] = $res;
                 $processed_data[] = $stu;

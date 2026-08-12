@@ -9,13 +9,70 @@ $is_localhost = ($host_name == 'localhost' || $host_name == '127.0.0.1');
 $db_res = $is_localhost ? 'school_result_db' : 'mytkxyz1_school_result_db';
 $db_att = $is_localhost ? 'attendance' : 'mytkxyz1_attendance';
 
+
+/**
+ * শুধু POST/GET থেকে input নেবে।
+ * Cookie বা পুরোনো $_REQUEST value দিয়ে student filter হবে না।
+ */
+function marksheetRequestValue(array $keys, string $default = ''): string
+{
+    foreach ($keys as $key) {
+        if (array_key_exists($key, $_POST)) {
+            return trim((string)$_POST[$key]);
+        }
+    }
+
+    foreach ($keys as $key) {
+        if (array_key_exists($key, $_GET)) {
+            return trim((string)$_GET[$key]);
+        }
+    }
+
+    return $default;
+}
+
+function marksheetNormalizeRoll(string $roll): string
+{
+    $roll = trim($roll);
+    $lower = strtolower($roll);
+
+    if (
+        $roll === '' ||
+        $roll === '0' ||
+        $lower === 'all' ||
+        $lower === 'all students'
+    ) {
+        return '';
+    }
+
+    return $roll;
+}
+
 // --- ইনপুট রিসিভ ---
-$class_name = trim($_REQUEST['class'] ?? $_REQUEST['class_name'] ?? '');
-$section_name = trim($_REQUEST['section'] ?? $_REQUEST['section_name'] ?? '');
-$exam_id = $_REQUEST['exam_id'] ?? '';
-$prev_exam_id = $_REQUEST['prev_exam_id'] ?? ''; 
-$roll_number = trim($_REQUEST['roll_number'] ?? ''); 
-$result_type = $_REQUEST['result_type'] ?? 'single';
+$class_name = marksheetRequestValue(
+    ['class', 'class_name']
+);
+
+$section_name = marksheetRequestValue(
+    ['section', 'section_name']
+);
+
+$exam_id = marksheetRequestValue(
+    ['exam_id']
+);
+
+$prev_exam_id = marksheetRequestValue(
+    ['prev_exam_id']
+);
+
+$roll_number = marksheetNormalizeRoll(
+    marksheetRequestValue(['roll_number'])
+);
+
+$result_type = marksheetRequestValue(
+    ['result_type'],
+    'single'
+);
 
 if(empty($class_name) || empty($section_name) || empty($exam_id)) {
     die("<h3 style='color:red; text-align:center; margin-top:50px;'>Error: Missing required parameters!</h3>");
@@ -249,22 +306,204 @@ usort($subjects, function($a, $b) {
 });
 
 // মার্ক আনার ফাংশন
-function getRawMarks($pdo, $db, $sid, $sub_id, $eid) {
-    if(empty($eid)) return ['wr'=>0, 'mcq'=>0, 'prac'=>0, 'total'=>0, 'exists'=>false];
-    $q = $pdo->prepare("SELECT * FROM $db.marks WHERE student_id=? AND subject_id=? AND exam_id=?");
-    $q->execute([$sid, $sub_id, $eid]);
-    $m = $q->fetch(PDO::FETCH_ASSOC);
-    if(!$m) return ['wr'=>0, 'mcq'=>0, 'prac'=>0, 'total'=>0, 'exists'=>false];
+function buildJuniorRawMarks($m) {
+    if(!$m) {
+        return [
+            'wr'=>0,
+            'mcq'=>0,
+            'prac'=>0,
+            'total'=>0,
+            'exists'=>false
+        ];
+    }
 
-    $wr = isset($m['written_mark']) ? $m['written_mark'] : 0;
-    $mcq = isset($m['mcq_mark']) ? $m['mcq_mark'] : 0;
-    $prac = isset($m['practical_mark']) ? $m['practical_mark'] : 0;
-    $wr_v = ($wr==-1) ? 0 : $wr;
-    $mcq_v = ($mcq==-1) ? 0 : $mcq;
-    $prac_v = ($prac==-1) ? 0 : $prac;
-    
-    return ['wr'=>$wr, 'mcq'=>$mcq, 'prac'=>$prac, 'total'=>($wr_v+$mcq_v+$prac_v), 'exists'=>true];
+    $wr = isset($m['written_mark'])
+        ? $m['written_mark']
+        : 0;
+
+    $mcq = isset($m['mcq_mark'])
+        ? $m['mcq_mark']
+        : 0;
+
+    $prac = isset($m['practical_mark'])
+        ? $m['practical_mark']
+        : 0;
+
+    $wr_v = ($wr == -1) ? 0 : $wr;
+    $mcq_v = ($mcq == -1) ? 0 : $mcq;
+    $prac_v = ($prac == -1) ? 0 : $prac;
+
+    return [
+        'wr'=>$wr,
+        'mcq'=>$mcq,
+        'prac'=>$prac,
+        'total'=>($wr_v + $mcq_v + $prac_v),
+        'exists'=>true
+    ];
 }
+
+function getRawMarks($pdo, $db, $sid, $sub_id, $eid) {
+    if(empty($eid)) {
+        return [
+            'wr'=>0,
+            'mcq'=>0,
+            'prac'=>0,
+            'total'=>0,
+            'exists'=>false
+        ];
+    }
+
+    $q = $pdo->prepare(
+        "SELECT *
+         FROM $db.marks
+         WHERE student_id=?
+           AND subject_id=?
+           AND exam_id=?
+         LIMIT 1"
+    );
+
+    $q->execute([
+        $sid,
+        $sub_id,
+        $eid
+    ]);
+
+    return buildJuniorRawMarks(
+        $q->fetch(PDO::FETCH_ASSOC)
+    );
+}
+
+function juniorRawMarksHasActualValue(array $markRow) {
+    if(empty($markRow['exists'])) {
+        return false;
+    }
+
+    return (
+        (float)($markRow['wr'] ?? 0) != 0 ||
+        (float)($markRow['mcq'] ?? 0) != 0 ||
+        (float)($markRow['prac'] ?? 0) != 0
+    );
+}
+
+function isJuniorPhysicalAgricultureCombinedName($subjectName) {
+    $name = strtolower(
+        trim((string)$subjectName)
+    );
+
+    $hasPhysical =
+        strpos($name, 'physical') !== false;
+
+    $hasAgriculture =
+        strpos($name, 'agriculture') !== false ||
+        strpos($name, 'agri') !== false;
+
+    return $hasPhysical && $hasAgriculture;
+}
+
+function getJuniorMarksForSubject(
+    $pdo,
+    $db,
+    $sid,
+    array $subject,
+    $eid
+) {
+    $subjectId =
+        (int)($subject['id'] ?? 0);
+
+    $exact = getRawMarks(
+        $pdo,
+        $db,
+        $sid,
+        $subjectId,
+        $eid
+    );
+
+    // Normal subject অথবা exact row-তে actual mark থাকলে আগের result-ই।
+    if(
+        !isJuniorPhysicalAgricultureCombinedName(
+            $subject['subject_name'] ?? ''
+        ) ||
+        juniorRawMarksHasActualValue($exact)
+    ) {
+        return $exact;
+    }
+
+    if(empty($eid)) {
+        return $exact;
+    }
+
+    try {
+        $className =
+            trim((string)(
+                $subject['class_name']
+                ?? ''
+            ));
+
+        $sql =
+            "SELECT m.*
+             FROM $db.marks m
+             INNER JOIN $db.subjects s
+                ON s.id = m.subject_id
+             WHERE m.student_id = ?
+               AND m.exam_id = ?
+               AND (
+                    TRIM(CAST(s.class_name AS CHAR)) = TRIM(?)
+                    OR CAST(s.class_name AS UNSIGNED)
+                       = CAST(? AS UNSIGNED)
+               )
+               AND m.subject_id <> ?
+               AND (
+                    LOWER(s.subject_name)
+                        LIKE '%physical%'
+                    OR LOWER(s.subject_name)
+                        LIKE '%agriculture%'
+                    OR LOWER(s.subject_name)
+                        LIKE '%agri%'
+               )
+               AND (
+                    m.written_mark <> 0
+                    OR m.mcq_mark <> 0
+                    OR m.practical_mark <> 0
+                    OR m.total_mark <> 0
+               )
+             ORDER BY
+                CASE
+                    WHEN LOWER(s.subject_name)
+                         LIKE '%physical%'
+                    THEN 0
+                    ELSE 1
+                END,
+                m.id DESC
+             LIMIT 1";
+
+        $stmt = $pdo->prepare($sql);
+
+        $stmt->execute([
+            $sid,
+            $eid,
+            $className,
+            $className,
+            $subjectId
+        ]);
+
+        $alternative =
+            $stmt->fetch(PDO::FETCH_ASSOC);
+
+        if($alternative) {
+            return buildJuniorRawMarks(
+                $alternative
+            );
+        }
+    } catch(Throwable $e) {
+        error_log(
+            'Junior marksheet Physical/Agriculture resolver: '
+            . $e->getMessage()
+        );
+    }
+
+    return $exact;
+}
+
 ?>
 
 <!DOCTYPE html>
@@ -286,59 +525,89 @@ function getRawMarks($pdo, $db, $sid, $sub_id, $eid) {
             width: 210mm;
             height: 296mm;
             margin: 0 auto 12px;
-            padding: 6mm 7mm 5mm;
+            padding: 4mm 5mm 4mm;
             background: #fff;
-            border: 1.2mm double #1f2933;
+            border: 4px double #111;
+            box-shadow: inset 0 0 0 1px #777;
             display: flex;
             flex-direction: column;
             overflow: hidden;
             page-break-after: always;
+            position: relative;
+            isolation: isolate;
+        }
+
+        /* Full-page light logo watermark */
+        .page-container::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background-image: url('../assets/logo.png');
+            background-repeat: no-repeat;
+            background-position: center 53%;
+            background-size: 140mm auto;
+            opacity: 0.10;
+            z-index: 0;
+            pointer-events: none;
+        }
+
+        .page-container > * {
+            position: relative;
+            z-index: 1;
         }
 
         .content-area { flex: 1 1 auto; min-height: 0; }
-        .bottom-area { margin-top: auto; padding-top: 10mm; }
+        .bottom-area { margin-top: auto; padding-top: 5mm; }
 
         .top-header {
             display: grid;
-            grid-template-columns: 18% 56% 26%;
+            grid-template-columns: 10% 64% 26%;
             align-items: start;
-            gap: 3mm;
+            gap: 2mm;
             border-bottom: 1.5px solid #111;
-            padding-bottom: 3mm;
+            padding-top: 1.5mm;
+            padding-bottom: 3.5mm;
         }
 
-        .logo-box { text-align: center; padding-top: 2mm; }
-        .logo-box img { width: 25mm; height: 25mm; object-fit: contain; }
+        .logo-box { text-align: center; padding-top: 1.5mm; padding-bottom: 1mm; }
+        .logo-box img { width: 21mm; height: 21mm; object-fit: contain; }
 
-        .school-box { text-align: center; padding-top: 1mm; }
+        .school-box { text-align: center; padding-top: 0; }
         .school-name {
-            font-size: 23px;
+            font-size: 26px;
             font-weight: 900;
-            letter-spacing: .35px;
+            letter-spacing: .25px;
             text-transform: uppercase;
-            line-height: 1.05;
+            line-height: 1.06;
             white-space: nowrap;
         }
-        .school-address { margin: 2px 0 0; font-size: 12px; font-weight: 700; }
+        .school-address {
+            margin: 2px 0 2px;
+            font-size: 13.2px;
+            font-weight: 800;
+        }
         .transcript-title {
-            margin: 4px 0 2px;
-            font-size: 15px;
+            margin: 3px 0 2px;
+            font-size: 18px;
             font-weight: 900;
-            letter-spacing: .8px;
+            letter-spacing: 1px;
             text-decoration: underline;
         }
         .exam-badge {
             display: inline-block;
             margin-top: 2px;
             padding: 3px 14px;
-            border: 1.5px solid #111;
+            border: 1.6px solid #111;
             border-radius: 4px;
-            font-size: 12px;
+            font-size: 14px;
             font-weight: 900;
-            letter-spacing: .3px;
+            letter-spacing: .4px;
         }
 
-        .grade-card { border: 1.2px solid #111; }
+        .grade-card {
+            border: 1.2px solid #111;
+            margin-top: 7mm;
+        }
         .grade-title {
             background: #263746;
             color: #fff;
@@ -355,47 +624,53 @@ function getRawMarks($pdo, $db, $sid, $sub_id, $eid) {
         .student-info {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 4mm;
-            font-size: 13px;
+            margin-top: 4.5mm;
+            font-size: 13.5px;
             font-weight: 700;
         }
-        .student-info td { padding: 3px 4px; vertical-align: middle; }
+        .student-info td {
+            padding: 4px 4px;
+            vertical-align: middle;
+        }
         .student-info .label { width: 13%; font-weight: 900; }
         .student-info .value { width: 37%; font-weight: 800; }
         .student-info .right-label { width: 13%; text-align: right; font-weight: 900; }
         .student-info .right-value { width: 37%; text-align: center; font-weight: 800; }
         .roll-value { padding: 3px 8px !important; font-weight: 900; }
 
-        .marks-zone.space-large { margin-top: 14mm; }
-        .marks-zone.space-medium { margin-top: 9mm; }
+        .marks-zone.space-large { margin-top: 7mm; }
+        .marks-zone.space-medium { margin-top: 6mm; }
         .marks-zone.space-small { margin-top: 5mm; }
 
         .marks-table {
             width: 100%;
             border-collapse: collapse;
             text-align: center;
-            font-size: 11.5px;
+            font-size: 10.7px;
         }
         .marks-table th {
             border: 1px solid #111;
             background: #263746;
             color: #fff;
             padding: 5px 2px;
-            font-size: 12.5px;
+            font-size: 12px;
             font-weight: 900;
         }
         .marks-table td {
             border: 1px solid #111;
-            padding: 4px 3px;
+            padding: 4.5px 3px;
             font-weight: 700;
-            line-height: 1.08;
+            line-height: 1.16;
         }
         .marks-table tbody tr:nth-child(even) td { background: #f7f9fa; }
+        .marks-table tbody { display: table-row-group; }
+        .marks-table thead { display: table-header-group; }
+        .marks-table tfoot { display: table-footer-group; }
         .marks-table tfoot td {
             background: #e8edf1 !important;
-            font-size: 14px;
+            font-size: 14.5px;
             font-weight: 900;
-            padding: 5px 3px;
+            padding: 6px 3px;
         }
         .text-start { text-align: left !important; padding-left: 8px !important; }
         .merged-cell { vertical-align: middle !important; background: #fff !important; }
@@ -413,9 +688,9 @@ function getRawMarks($pdo, $db, $sid, $sub_id, $eid) {
         .result-summary {
             display: grid;
             grid-template-columns: 28% 72%;
-            margin-top: 4mm;
+            margin-top: 3mm;
             border: 1.2px solid #111;
-            font-size: 12.5px;
+            font-size: 13px;
             font-weight: 800;
         }
         .result-summary-item {
@@ -447,6 +722,30 @@ function getRawMarks($pdo, $db, $sid, $sub_id, $eid) {
             padding-left: 10px;
         }
 
+
+        .extra-subject-table {
+            width: 62%;
+            margin: 4mm auto 0;
+            border-collapse: collapse;
+            font-size: 12px;
+            text-align: center;
+            background: rgba(255,255,255,.88);
+        }
+        .extra-subject-table th,
+        .extra-subject-table td {
+            border: 1px solid #111;
+            padding: 5.5px 7px;
+            font-weight: 800;
+        }
+        .extra-subject-table th {
+            background: #e8edf1;
+            font-weight: 900;
+            text-transform: uppercase;
+        }
+        .extra-subject-table td:first-child {
+            text-align: left;
+        }
+
         .signatures {
             display: flex;
             justify-content: space-between;
@@ -457,8 +756,8 @@ function getRawMarks($pdo, $db, $sid, $sub_id, $eid) {
             width: 27%;
             text-align: center;
             border-top: 1.2px solid #111;
-            padding-top: 4px;
-            font-size: 13px;
+            padding-top: 5px;
+            font-size: 13.5px;
             font-weight: 900;
         }
         .footer {
@@ -494,7 +793,8 @@ function getRawMarks($pdo, $db, $sid, $sub_id, $eid) {
                 width: 210mm;
                 height: 296mm;
                 margin: 0;
-                border: 1.2mm double #111;
+                border: 4px double #111;
+                box-shadow: inset 0 0 0 1px #777;
                 page-break-after: always;
             }
         }
@@ -519,8 +819,8 @@ foreach($all_students as $student) {
     foreach($subjects as $sub) {
         if(in_array($sub['id'], $processed)) continue;
 
-        $m_curr = getRawMarks($pdo_result, $db_res, $student['id'], $sub['id'], $exam_id);
-        $m_prev = getRawMarks($pdo_result, $db_res, $student['id'], $sub['id'], $prev_exam_id);
+        $m_curr = getJuniorMarksForSubject($pdo_result, $db_res, $student['id'], $sub, $exam_id);
+        $m_prev = getJuniorMarksForSubject($pdo_result, $db_res, $student['id'], $sub, $prev_exam_id);
 
         $avg_wr = getVal($m_curr['wr']);
         $avg_mcq = getVal($m_curr['mcq']);
@@ -552,8 +852,8 @@ foreach($all_students as $student) {
                     $pairInfo2['group'] === $pairInfo['group'] &&
                     $pairInfo2['part'] === 2
                 ) {
-                    $m2_curr = getRawMarks($pdo_result, $db_res, $student['id'], $s2['id'], $exam_id);
-                    $m2_prev = getRawMarks($pdo_result, $db_res, $student['id'], $s2['id'], $prev_exam_id);
+                    $m2_curr = getJuniorMarksForSubject($pdo_result, $db_res, $student['id'], $s2, $exam_id);
+                    $m2_prev = getJuniorMarksForSubject($pdo_result, $db_res, $student['id'], $s2, $prev_exam_id);
 
                     $avg_wr2 = getVal($m2_curr['wr']);
                     $avg_mcq2 = getVal($m2_curr['mcq']);
@@ -745,17 +1045,33 @@ foreach($student_result_pages as $page_data):
 
     $position_number = $position_by_student_id[(int)$student['id']] ?? 0;
     $position_text = juniorOrdinalPosition($position_number);
+
+    // Extra subjects will be displayed in a separate table below the result.
+    $main_rows = array_values(array_filter(
+        $rows,
+        function($row) {
+            return empty($row['is_extra']);
+        }
+    ));
+
+    $extra_rows = array_values(array_filter(
+        $rows,
+        function($row) {
+            return !empty($row['is_extra']);
+        }
+    ));
 ?>
 
 <div class="page-container">
     <div class="content-area">
         <div class="top-header">
-            <div class="logo-box">
-                <img src="../assets/logo.png" alt="School Logo">
-            </div>
+            <div></div>
             <div class="school-box">
                 <div class="school-name">BM UNION SCHOOL &amp; COLLEGE</div>
                 <div class="school-address">Bandar, Narayanganj</div>
+                <div class="logo-box">
+                    <img src="../assets/logo.png" alt="School Logo">
+                </div>
                 <div class="transcript-title">ACADEMIC TRANSCRIPT</div>
                 <div class="exam-badge"><?= $exam_title ?></div>
             </div>
@@ -818,7 +1134,7 @@ foreach($student_result_pages as $page_data):
                 <?php endif; ?>
             </thead>
             <tbody>
-                <?php foreach($rows as $r): ?>
+                <?php foreach($main_rows as $r): ?>
                     <?php if($result_type == 'grand_final'): ?>
                         <tr>
                             <td class="text-start">
@@ -899,6 +1215,25 @@ foreach($student_result_pages as $page_data):
             </tfoot>
         </table>
 
+        <?php if(!empty($extra_rows)): ?>
+            <table class="extra-subject-table">
+                <thead>
+                    <tr>
+                        <th>Extra Subject</th>
+                        <th width="28%">Marks</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach($extra_rows as $extra): ?>
+                        <tr>
+                            <td><?= htmlspecialchars((string)$extra['name'], ENT_QUOTES, 'UTF-8') ?></td>
+                            <td><?= (int)round((float)$extra['total']) ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        <?php endif; ?>
+
         <div class="result-summary">
             <div class="result-summary-item">
                 <div class="result-summary-label">Position</div>
@@ -910,6 +1245,7 @@ foreach($student_result_pages as $page_data):
                 <div class="result-summary-value"><?= $result_comment ?></div>
             </div>
         </div>
+
         </div>
     </div>
 
@@ -917,7 +1253,7 @@ foreach($student_result_pages as $page_data):
         <div class="signatures">
             <div class="signature-box">Class Teacher</div>
             <div class="signature-box">Guardian</div>
-            <div class="signature-box">Headmaster</div>
+            <div class="signature-box">principal</div>
         </div>
         <div class="footer">Generated on: <?= date('d-M-Y h:i A') ?> | BM Union School IT System</div>
     </div>

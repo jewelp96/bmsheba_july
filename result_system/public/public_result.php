@@ -127,7 +127,7 @@ if(isset($_POST['search_result'])) {
     </style>
 </head>
 <body>
-
+<?php include __DIR__ . '/public_notice_bar.php'; ?>
 <?php if(!$result_show): ?>
 <div class="container">
     <div class="card search-box shadow border-0">
