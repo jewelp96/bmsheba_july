@@ -23,9 +23,9 @@ if ($host_name == 'localhost' || $host_name == '127.0.0.1') {
     // ⚠️ লাইভ সার্ভারে আইপি (127.0.0.1) ব্যবহার করবেন না, 'localhost' ব্যবহার করুন
     $db_host = 'localhost'; 
     $db_port = ''; // লাইভ সার্ভারে পোর্টের দরকার নেই
-    $db_user = 'mytkxyz1_attendance'; 
-    $db_pass = 'mytkxyz1_attendance'; 
-    $prefix  = 'mytkxyz1_'; 
+    $db_user = 'myt1_'; 
+    $db_pass = 'myt1_'; 
+    $prefix  = 'myt1_'; 
 }
 
 // --- ২. ডাটাবেসের নাম তৈরি ---
