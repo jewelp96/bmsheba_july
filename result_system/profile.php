@@ -44,7 +44,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $profileMessage = '<div class="alert alert-danger">Security token invalid। Page reload করে আবার চেষ্টা করুন।</div>';
     } elseif (isset($_POST['update_profile'])) {
         $fullName = trim((string) ($_POST['full_name'] ?? ''));
-        $username = trim((string) ($_POST['username'] ?? ''));
         $email = strtolower(trim((string) ($_POST['email'] ?? '')));
         $mobile = authNormalizeMobile((string) ($_POST['mobile'] ?? ''));
         $currentPassword = (string) ($_POST['current_password'] ?? '');
@@ -52,10 +51,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             if ($fullName === '') {
                 throw new RuntimeException('Full name লিখুন।');
-            }
-
-            if (!preg_match('/^[A-Za-z0-9._-]{3,50}$/', $username)) {
-                throw new RuntimeException('Login ID ৩–৫০ অক্ষরের হবে এবং শুধু letter, number, dot, underscore, hyphen ব্যবহার করুন।');
             }
 
             if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -72,14 +67,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if (!authVerifyPassword($currentPassword, (string) $user['password'])) {
                 throw new RuntimeException('বর্তমান password সঠিক নয়।');
-            }
-
-            $checkUsername = $pdo_result->prepare(
-                'SELECT id FROM users WHERE username = ? AND id <> ? LIMIT 1'
-            );
-            $checkUsername->execute([$username, $userId]);
-            if ($checkUsername->fetch()) {
-                throw new RuntimeException('এই Login ID অন্য account ব্যবহার করছে।');
             }
 
             if ($email !== '') {
@@ -102,14 +89,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
+            /*
+             * IMPORTANT:
+             * Username / Login ID profile থেকে কখনো update হবে না।
+             * Browser DevTools দিয়ে username field modify করলেও
+             * server-side UPDATE query username touch করবে না।
+             */
             $stmt = $pdo_result->prepare(
                 'UPDATE users
-                 SET full_name = ?, username = ?, email = ?, mobile = ?
+                 SET full_name = ?, email = ?, mobile = ?
                  WHERE id = ?'
             );
             $stmt->execute([
                 $fullName,
-                $username,
                 $email !== '' ? $email : null,
                 $mobile !== '' ? $mobile : null,
                 $userId,
@@ -122,7 +114,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 (string) $user['password']
             );
 
-            $_SESSION['username'] = $username;
+            /*
+             * Username অপরিবর্তিত থাকবে।
+             */
+            $_SESSION['username'] = (string) $user['username'];
             $_SESSION['full_name'] = $fullName;
             session_regenerate_id(true);
 
@@ -248,8 +243,16 @@ if ($role === 'admin') {
 
                         <div class="mb-3">
                             <label class="form-label fw-bold">Login ID / Username</label>
-                            <input type="text" name="username" class="form-control" maxlength="50" required
-                                   value="<?php echo authEscape($user['username']); ?>">
+                            <input
+                                type="text"
+                                class="form-control readonly-id"
+                                value="<?php echo authEscape($user['username']); ?>"
+                                readonly
+                                tabindex="-1"
+                            >
+                            <small class="text-muted">
+                                Login ID / Username পরিবর্তন করা যাবে না।
+                            </small>
                         </div>
 
                         <div class="row g-3">

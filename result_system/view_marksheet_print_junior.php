@@ -170,6 +170,59 @@ function juniorOrdinalPosition($number) {
     }
 }
 
+function juniorClassNumber($className) {
+    return preg_match('/\d+/', (string)$className, $m)
+        ? (int)$m[0]
+        : 0;
+}
+
+/**
+ * Overall Position-এর জন্য Class 7/8-এর valid section:
+ * A, B, C, D, E, F
+ *
+ * Section name-এর dot/hyphen/space থাকলেও normalized key ব্যবহার হবে।
+ */
+function juniorOverallSectionAllowed($sectionName) {
+    $key = strtoupper(
+        preg_replace(
+            '/[^A-Z0-9]/i',
+            '',
+            trim((string)$sectionName)
+        )
+    );
+
+    return in_array(
+        $key,
+        ['A', 'B', 'C', 'D', 'E', 'F'],
+        true
+    );
+}
+
+/**
+ * Overall Position section scope:
+ *
+ * Class 6:
+ *   সব section (Jui, Beli, Shapla, Joba, Shimul, Polash ইত্যাদি)
+ *
+ * Class 7-8:
+ *   শুধু A, B, C, D, E, F
+ */
+function juniorOverallScopeAllowed($classNo, $sectionName) {
+    $classNo = (int)$classNo;
+
+    if ($classNo === 6) {
+        return true;
+    }
+
+    if (in_array($classNo, [7, 8], true)) {
+        return juniorOverallSectionAllowed(
+            $sectionName
+        );
+    }
+
+    return false;
+}
+
 /**
  * Bangla/English 1st-2nd paper-এর নাম বিভিন্নভাবে লেখা হলেও
  * একই group ও paper number শনাক্ত করে।
@@ -247,6 +300,57 @@ if($roll_number !== '') {
 
 if(empty($students)) {
     die("<h2 style='text-align:center; color:red;'>Selected Roll Not Found!</h2>");
+}
+
+/*
+|--------------------------------------------------------------------------
+| OVERALL POSITION STUDENT SCOPE
+|--------------------------------------------------------------------------
+| Existing Position = current Section only (unchanged)
+|
+| Class 6 Overall = Class 6-এর সব Section
+|                   (Jui/Beli/Shapla/Joba/Shimul/Polash ইত্যাদি)
+|
+| Class 7 Overall = A + B + C + D + E + F
+| Class 8 Overall = A + B + C + D + E + F
+|--------------------------------------------------------------------------
+*/
+$junior_class_no = juniorClassNumber($class_name);
+$ranking_students = $all_students;
+
+if (in_array($junior_class_no, [6, 7, 8], true)) {
+    $stmt_class_students = $pdo_att->prepare(
+        "SELECT *
+         FROM $db_att.students
+         WHERE TRIM(class) = ?
+         ORDER BY
+            section ASC,
+            CAST(roll_number AS UNSIGNED) ASC,
+            roll_number ASC"
+    );
+
+    $stmt_class_students->execute([
+        $class_name
+    ]);
+
+    $class_students =
+        $stmt_class_students->fetchAll(PDO::FETCH_ASSOC);
+
+    $ranking_students = array_values(array_filter(
+        $class_students,
+        function($student) use ($junior_class_no) {
+            return juniorOverallScopeAllowed(
+                $junior_class_no,
+                $student['section'] ?? ''
+            );
+        }
+    ));
+
+    // Safety fallback: overall scope-এ student না পাওয়া গেলে
+    // current section marksheet বন্ধ হবে না।
+    if (empty($ranking_students)) {
+        $ranking_students = $all_students;
+    }
 }
 
 $stmt_sub = $pdo_result->prepare("SELECT * FROM $db_res.subjects WHERE class_name = ? ORDER BY id ASC");
@@ -722,6 +826,31 @@ function getJuniorMarksForSubject(
             padding-left: 10px;
         }
 
+        .overall-position-summary {
+            display: grid;
+            grid-template-columns: 28% 72%;
+            border: 1.2px solid #111;
+            border-top: 0;
+            min-height: 10mm;
+            font-size: 13px;
+            font-weight: 800;
+        }
+        .overall-position-label {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #e8edf1;
+            border-right: 1.2px solid #111;
+            font-weight: 900;
+        }
+        .overall-position-value {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 3px 6px;
+            font-weight: 900;
+        }
+
 
         .extra-subject-table {
             width: 62%;
@@ -807,7 +936,7 @@ function getJuniorMarksForSubject(
 <?php
 $student_result_pages = [];
 
-foreach($all_students as $student) {
+foreach($ranking_students as $student) {
     $att = getAttendance($pdo_att, $db_att, $student['id'], $student['class']);
     $q_ex = $pdo_result->prepare("SELECT exam_name, session_year FROM $db_res.exams WHERE id=?");
     $q_ex->execute([$exam_id]);
@@ -909,7 +1038,7 @@ foreach($all_students as $student) {
 
             if($has_absent || $gp == 0) $is_fail = true;
             $total_obt += $comb_total; $gpa_sum += $gp; $sub_count++;
-            
+
             $rows[] = [
                 'name'=>$sub['subject_name'], 'fm'=>$sub['full_mark'],
                 'curr'=>$m_curr, 'prev'=>$m_prev, 'total'=>$final_total,
@@ -1004,9 +1133,24 @@ foreach($all_students as $student) {
     ];
 }
 
-// Position: Pass আগে, এরপর Total Marks, GPA এবং Roll।
-$ranked_pages = $student_result_pages;
+/*
+|--------------------------------------------------------------------------
+| EXISTING SECTION POSITION
+|--------------------------------------------------------------------------
+| আগের Position logic অপরিবর্তিত:
+| Current Class + Current Section-এর student-দের মধ্যেই হিসাব হবে।
+|--------------------------------------------------------------------------
+*/
+$ranked_pages = array_values(array_filter(
+    $student_result_pages,
+    function($page) use ($section_name) {
+        return trim((string)(
+            $page['student']['section'] ?? ''
+        )) === trim((string)$section_name);
+    }
+));
 
+// Position: Pass আগে, এরপর Total Marks, GPA এবং Roll।
 usort($ranked_pages, function($a, $b) {
     if((bool)$a['is_fail'] !== (bool)$b['is_fail']) {
         return $a['is_fail'] ? 1 : -1;
@@ -1028,6 +1172,115 @@ foreach($ranked_pages as $rank_index => $ranked_page) {
     $position_by_student_id[(int)$ranked_page['student']['id']] = $rank_index + 1;
 }
 
+/*
+|--------------------------------------------------------------------------
+| OVERALL POSITION - CLASS 6/7/8
+|--------------------------------------------------------------------------
+| Class 6: সব Section
+| Class 7: A + B + C + D + E + F
+| Class 8: A + B + C + D + E + F
+|
+| Rule:
+| - শুধু PASS student
+| - Displayed GPA (2 decimal) বেশি = ভালো Position
+| - Same displayed GPA = Same Position
+| - Dense ranking
+| - Total Mark একদম বিবেচনা হবে না
+| - Fail student-এর Overall Position blank
+|--------------------------------------------------------------------------
+*/
+$overall_position_by_student_id = [];
+
+if (in_array($junior_class_no, [6, 7, 8], true)) {
+    $overall_ranked_pages = array_values(array_filter(
+        $student_result_pages,
+        function($page) use ($junior_class_no) {
+            $studentSection =
+                $page['student']['section']
+                ?? '';
+
+            return (
+                juniorOverallScopeAllowed(
+                    $junior_class_no,
+                    $studentSection
+                )
+                && empty($page['is_fail'])
+                && strtoupper(
+                    (string)($page['final_lg'] ?? '')
+                ) !== 'F'
+            );
+        }
+    ));
+
+    usort($overall_ranked_pages, function($a, $b) {
+        $gpaA = round(
+            (float)$a['calculated_gpa'],
+            2
+        );
+
+        $gpaB = round(
+            (float)$b['calculated_gpa'],
+            2
+        );
+
+        if ($gpaA !== $gpaB) {
+            return $gpaA < $gpaB ? 1 : -1;
+        }
+
+        /*
+         * Same GPA = Same Position.
+         * Section/Roll শুধু stable display order;
+         * rank determination-এ কোনো effect নেই।
+         */
+        $sectionCompare = strnatcasecmp(
+            (string)(
+                $a['student']['section']
+                ?? ''
+            ),
+            (string)(
+                $b['student']['section']
+                ?? ''
+            )
+        );
+
+        if ($sectionCompare !== 0) {
+            return $sectionCompare;
+        }
+
+        return
+            (int)($a['student']['roll_number'] ?? 0)
+            <=>
+            (int)($b['student']['roll_number'] ?? 0);
+    });
+
+    $dense_position = 0;
+    $previous_gpa_key = null;
+
+    foreach($overall_ranked_pages as $overall_page) {
+        $gpa_key = number_format(
+            round(
+                (float)$overall_page['calculated_gpa'],
+                2
+            ),
+            2,
+            '.',
+            ''
+        );
+
+        if (
+            $previous_gpa_key === null
+            || $gpa_key !== $previous_gpa_key
+        ) {
+            $dense_position++;
+            $previous_gpa_key = $gpa_key;
+        }
+
+        $overall_position_by_student_id[
+            (int)$overall_page['student']['id']
+        ] = $dense_position;
+    }
+}
+
 $render_student_ids = array_map(
     'intval',
     array_column($students, 'id')
@@ -1045,6 +1298,36 @@ foreach($student_result_pages as $page_data):
 
     $position_number = $position_by_student_id[(int)$student['id']] ?? 0;
     $position_text = juniorOrdinalPosition($position_number);
+
+    /*
+     * Fail student-এর Overall Position blank থাকবে।
+     * Class 6 = সব section.
+     * Class 7/8 = A-F section.
+     */
+    $overall_position_text = '';
+
+    if (
+        in_array($junior_class_no, [6, 7, 8], true)
+        && juniorOverallScopeAllowed(
+            $junior_class_no,
+            $student['section'] ?? ''
+        )
+        && empty($is_fail)
+        && strtoupper((string)$final_lg) !== 'F'
+    ) {
+        $overall_position_number =
+            $overall_position_by_student_id[
+                (int)$student['id']
+            ]
+            ?? 0;
+
+        if ($overall_position_number > 0) {
+            $overall_position_text =
+                juniorOrdinalPosition(
+                    $overall_position_number
+                );
+        }
+    }
 
     // Extra subjects will be displayed in a separate table below the result.
     $main_rows = array_values(array_filter(
@@ -1243,6 +1526,16 @@ foreach($student_result_pages as $page_data):
             <div class="result-summary-item result-summary-comment">
                 <div class="result-summary-label">Comment</div>
                 <div class="result-summary-value"><?= $result_comment ?></div>
+            </div>
+        </div>
+
+        <div class="overall-position-summary">
+            <div class="overall-position-label">
+                Overall Position
+            </div>
+
+            <div class="overall-position-value">
+                <?= $overall_position_text ?>
             </div>
         </div>
 

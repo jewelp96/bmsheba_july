@@ -898,7 +898,7 @@ try {
 }
 
 include __DIR__ . '/header_teacher.php';
-
+require_once __DIR__ . '/teacher_presence_tracker.php';
 $selected_exam    = (string)($_POST['exam_id'] ?? '');
 $selected_class   = (string)($_POST['class_name'] ?? '');
 $selected_section = (string)($_POST['section_name'] ?? '');

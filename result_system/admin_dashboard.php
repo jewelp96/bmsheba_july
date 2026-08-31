@@ -124,6 +124,11 @@ include __DIR__ . '/header.php';
     color: #fff;
     background: linear-gradient(45deg, #ff6b35, #d62828);
 }
+
+.bg-gradient-teacher-check-custom {
+    color: #fff;
+    background: linear-gradient(45deg, #4e73df, #224abe);
+}
 </style>
 
 <div class="container-fluid px-4 mt-4 mb-5">
@@ -448,6 +453,51 @@ include __DIR__ . '/header.php';
         </div>
     </a>
 </div>
+
+<div class="col-6 col-md-4 col-lg-3">
+    <a href="teacher_assignment_check.php" class="text-decoration-none">
+        <div class="card dashboard-card bg-gradient-teacher-check-custom text-center py-4">
+            <div class="card-body">
+                <i class="fas fa-user-check card-icon"></i>
+
+                <h5 class="fw-bold">
+                    Teacher Monitor
+                </h5>
+
+                <small>
+                    Check teacher assignment & marks
+                </small>
+            </div>
+        </div>
+    </a>
+</div>
+
+<!-- Teacher Assignment Overview Card -->
+<div class="col-6 col-md-4 col-lg-3">
+    <a href="teacher_assignment_overview.php" class="text-decoration-none">
+        <div class="card dashboard-card bg-gradient-info-custom text-center py-4">
+            <div class="card-body">
+                <i class="fas fa-chalkboard-teacher card-icon"></i>
+                <h5 class="fw-bold">Teacher Overview</h5>
+                <small>Class & subject teacher list</small>
+            </div>
+        </div>
+    </a>
+</div>
+
+<div class="col-6 col-md-4 col-lg-3">
+    <a href="teacher_live_status.php" class="text-decoration-none">
+        <div class="card dashboard-card bg-gradient-success-custom text-center py-4">
+            <div class="card-body">
+                <i class="fas fa-signal card-icon"></i>
+                <h5 class="fw-bold">Live Teacher Monitor</h5>
+                <small>Online & mark entry status</small>
+            </div>
+        </div>
+    </a>
+</div>
+
+
     </div>
 </div>
 

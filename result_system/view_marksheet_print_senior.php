@@ -124,10 +124,19 @@ function detectSeniorGroupFromSection($sectionName) {
     }
 
     // Humanities / Arts
+    // Current: Hum-A
+    // Future-ready: Hum-B / Humanities-B / Arts-B
     if (
         in_array(
             $key,
-            ['HUMA', 'HUMANITIESA', 'ARTSA'],
+            [
+                'HUMA',
+                'HUMB',
+                'HUMANITIESA',
+                'HUMANITIESB',
+                'ARTSA',
+                'ARTSB'
+            ],
             true
         )
     ) {
@@ -146,7 +155,7 @@ function detectSeniorStudentGroup($pdo_result, $db_res, $student, $exam_id) {
     |
     | SC-A1 / SC-A2       => Science
     | B.S-A / B.S-B/B.S-C => Commerce
-    | Hum-A               => Arts/Humanities
+    | Hum-A / Hum-B       => Arts/Humanities
     |
     | This prevents old/zero marks rows from another group causing
     | wrong subject display.
@@ -590,6 +599,412 @@ function loadSeniorOptionalResolvedMark(
 }
 
 
+
+/*
+|--------------------------------------------------------------------------
+| OVERALL POSITION RESULT CALCULATOR
+|--------------------------------------------------------------------------
+| Only for Class 9-10 overall class-wise ranking.
+|
+| IMPORTANT:
+| - Uses the SAME senior subject/group/optional/pass rules as marksheet.
+| - Returns only is_fail + displayed GPA for ranking.
+| - Does NOT change/display marksheet subject rows.
+|--------------------------------------------------------------------------
+*/
+function calculateSeniorOverallRankResult(
+    PDO $pdo_result,
+    string $db_res,
+    array $student,
+    array $subjects,
+    int $exam_id
+): array {
+    $stu_group = detectSeniorStudentGroup(
+        $pdo_result,
+        $db_res,
+        $student,
+        $exam_id
+    );
+
+    $student_optional_id =
+        isset($student['optional_subject_id'])
+            ? (int)$student['optional_subject_id']
+            : 0;
+
+    $effective_optional_subject_id = 0;
+    $saved_optional_subject_name = '';
+
+    if ($student_optional_id > 0) {
+        foreach ($subjects as $candidateSubject) {
+            if (
+                (int)$candidateSubject['id']
+                === $student_optional_id
+            ) {
+                $effective_optional_subject_id =
+                    (int)$candidateSubject['id'];
+
+                $saved_optional_subject_name =
+                    (string)$candidateSubject['subject_name'];
+
+                break;
+            }
+        }
+
+        if ($effective_optional_subject_id === 0) {
+            try {
+                $optStmt = $pdo_result->prepare(
+                    "SELECT subject_name
+                     FROM {$db_res}.subjects
+                     WHERE id = ?
+                     LIMIT 1"
+                );
+
+                $optStmt->execute([
+                    $student_optional_id
+                ]);
+
+                $saved_optional_subject_name =
+                    (string)$optStmt->fetchColumn();
+
+            } catch (Throwable $e) {
+                $saved_optional_subject_name = '';
+            }
+
+            $wantedOptionalKey =
+                seniorOptionalSubjectKey(
+                    $saved_optional_subject_name
+                );
+
+            if ($wantedOptionalKey !== '') {
+                foreach ($subjects as $candidateSubject) {
+                    if (
+                        !shouldShowSeniorSubject(
+                            $candidateSubject['subject_name'],
+                            $stu_group
+                        )
+                    ) {
+                        continue;
+                    }
+
+                    if (
+                        seniorOptionalSubjectKey(
+                            $candidateSubject['subject_name']
+                        ) === $wantedOptionalKey
+                    ) {
+                        $effective_optional_subject_id =
+                            (int)$candidateSubject['id'];
+
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    $total_gpa_sum = 0.00;
+    $optional_bonus_gp = 0.00;
+    $optional_bonus_applied = false;
+    $is_fail = false;
+    $processed_ids = [];
+
+    foreach ($subjects as $sub) {
+        $subjectId = (int)$sub['id'];
+
+        if (in_array($subjectId, $processed_ids, true)) {
+            continue;
+        }
+
+        if (
+            !shouldShowSeniorSubject(
+                $sub['subject_name'],
+                $stu_group
+            )
+        ) {
+            continue;
+        }
+
+        $is_optional_candidate = (
+            $effective_optional_subject_id > 0
+            &&
+            $effective_optional_subject_id === $subjectId
+        );
+
+        $m = loadSeniorOptionalResolvedMark(
+            $pdo_result,
+            $db_res,
+            (int)$student['id'],
+            $exam_id,
+            $sub,
+            $is_optional_candidate
+        );
+
+        $wr = getMarkValue($m, ['written_mark']);
+        $mcq = getMarkValue($m, ['mcq_mark']);
+        $prac = getMarkValue($m, ['practical_mark']);
+
+        $has_absent = hasAbsentMark($m);
+
+        $total =
+            calculationMark($wr)
+            + calculationMark($mcq)
+            + calculationMark($prac);
+
+        /*
+         * Same Bangla / English paper merge logic.
+         */
+        $is_merged = false;
+        $partner = null;
+
+        $clean_for_match = strtolower(
+            preg_replace(
+                '/[^a-zA-Z]/',
+                '',
+                $sub['subject_name']
+            )
+        );
+
+        if (
+            substr($clean_for_match, -1) == 'i'
+            && substr($clean_for_match, -2) != 'ii'
+        ) {
+            $target_clean =
+                $clean_for_match . 'i';
+
+            foreach ($subjects as $s2) {
+                if (
+                    !shouldShowSeniorSubject(
+                        $s2['subject_name'],
+                        $stu_group
+                    )
+                ) {
+                    continue;
+                }
+
+                $clean_s2 = strtolower(
+                    preg_replace(
+                        '/[^a-zA-Z]/',
+                        '',
+                        $s2['subject_name']
+                    )
+                );
+
+                if ($clean_s2 == $target_clean) {
+                    $qPartner = $pdo_result->prepare(
+                        "SELECT *
+                         FROM {$db_res}.marks
+                         WHERE student_id = ?
+                           AND subject_id = ?
+                           AND exam_id = ?"
+                    );
+
+                    $qPartner->execute([
+                        $student['id'],
+                        $s2['id'],
+                        $exam_id
+                    ]);
+
+                    $mPartner =
+                        $qPartner->fetch(PDO::FETCH_ASSOC);
+
+                    $wr2 = getMarkValue(
+                        $mPartner,
+                        ['written_mark']
+                    );
+
+                    $mcq2 = getMarkValue(
+                        $mPartner,
+                        ['mcq_mark']
+                    );
+
+                    $prac2 = getMarkValue(
+                        $mPartner,
+                        ['practical_mark']
+                    );
+
+                    $total2 =
+                        calculationMark($wr2)
+                        + calculationMark($mcq2)
+                        + calculationMark($prac2);
+
+                    $partner = [
+                        'id' => (int)$s2['id'],
+                        'fm' => (float)$s2['full_mark'],
+                        'wr' => $wr2,
+                        'mcq' => $mcq2,
+                        'prac' => $prac2,
+                        'total' => $total2,
+                        'has_absent' => hasAbsentMark(
+                            $mPartner
+                        ),
+                    ];
+
+                    $processed_ids[] =
+                        (int)$s2['id'];
+
+                    $is_merged = true;
+                    break;
+                }
+            }
+        }
+
+        $processed_ids[] = $subjectId;
+
+        $subject_name_normalized =
+            normalizeSubjectName(
+                $sub['subject_name']
+            );
+
+        $is_extra_subject = (
+            strpos(
+                $subject_name_normalized,
+                'physical education'
+            ) !== false
+            ||
+            strpos(
+                $subject_name_normalized,
+                'career education'
+            ) !== false
+        );
+
+        $is_optional = (
+            !$is_extra_subject
+            &&
+            $is_optional_candidate
+        );
+
+        if ($is_merged && $partner) {
+            $comb_total =
+                $total + $partner['total'];
+
+            $comb_full =
+                (float)$sub['full_mark']
+                + (float)$partner['fm'];
+
+            $total_wr_obt =
+                calculationMark($wr)
+                + calculationMark(
+                    $partner['wr']
+                );
+
+            $total_mcq_obt =
+                calculationMark($mcq)
+                + calculationMark(
+                    $partner['mcq']
+                );
+
+            $is_sub_fail =
+                $has_absent
+                || !empty(
+                    $partner['has_absent']
+                );
+
+            if (
+                stripos(
+                    $sub['subject_name'],
+                    'Bangla'
+                ) !== false
+            ) {
+                if (
+                    $total_mcq_obt < 20
+                    || $total_wr_obt < 46
+                ) {
+                    $is_sub_fail = true;
+                }
+            } elseif (
+                stripos(
+                    $sub['subject_name'],
+                    'English'
+                ) !== false
+            ) {
+                if ($comb_total < 66) {
+                    $is_sub_fail = true;
+                }
+            }
+
+            $gp = $is_sub_fail
+                ? 0.00
+                : getGP(
+                    $comb_total,
+                    $comb_full
+                );
+
+            if ($is_sub_fail || $gp == 0) {
+                $is_fail = true;
+            }
+
+            $total_gpa_sum += $gp;
+
+            continue;
+        }
+
+        $is_sub_fail =
+            $has_absent
+            || !checkSubjectPass(
+                calculationMark($wr),
+                $sub['wr_pass'],
+                calculationMark($mcq),
+                $sub['mcq_pass'],
+                calculationMark($prac),
+                $sub['prac_pass'],
+                $sub['is_combined_pass']
+            );
+
+        $gp = $is_sub_fail
+            ? 0.00
+            : getGP(
+                $total,
+                $sub['full_mark']
+            );
+
+        if ($is_extra_subject) {
+            continue;
+        }
+
+        if ($is_optional) {
+            if (!$optional_bonus_applied) {
+                if (!$is_sub_fail) {
+                    $optional_bonus_gp =
+                        max(
+                            0,
+                            $gp - 2.00
+                        );
+                } else {
+                    $optional_bonus_gp =
+                        0.00;
+                }
+
+                $optional_bonus_applied =
+                    true;
+            }
+
+            continue;
+        }
+
+        if ($is_sub_fail || $gp == 0) {
+            $is_fail = true;
+        }
+
+        $total_gpa_sum += $gp;
+    }
+
+    $total_gp =
+        $total_gpa_sum
+        + $optional_bonus_gp;
+
+    $calculated_gpa =
+        $total_gp / 9;
+
+    if ($calculated_gpa > 5.00) {
+        $calculated_gpa = 5.00;
+    }
+
+    return [
+        'is_fail' => $is_fail,
+        'calculated_gpa' =>
+            $calculated_gpa,
+    ];
+}
+
 function getSeniorGroupDisplayName($studentGroup) {
     if ($studentGroup === 'Commerce') {
         return 'B.S';
@@ -951,6 +1366,31 @@ usort($subjects, function($a, $b) {
         .result-summary-comment .result-summary-value {
             justify-content: flex-start;
             padding-left: 10px;
+        }
+
+        .overall-position-summary {
+            display: grid;
+            grid-template-columns: 28% 72%;
+            border: 1.2px solid #111;
+            border-top: 0;
+            min-height: 10mm;
+            font-size: 13px;
+            font-weight: 800;
+        }
+        .overall-position-label {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #e8edf1;
+            border-right: 1.2px solid #111;
+            font-weight: 900;
+        }
+        .overall-position-value {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 3px 6px;
+            font-weight: 900;
         }
 
 
@@ -1538,6 +1978,206 @@ foreach($ranked_pages as $ranked_page) {
     $previous_gpa = $current_gpa;
 }
 
+
+/*
+|--------------------------------------------------------------------------
+| OVERALL POSITION RULE - GROUP WISE
+|--------------------------------------------------------------------------
+| Science  : SC-A1 + SC-A2
+| Commerce : B.S-A + B.S-B + B.S-C
+| Arts     : Hum-A (+ Hum-B future)
+|
+| 1. একই Class-এর একই Group-এর সব Section একসাথে।
+| 2. Science student Commerce/Arts-এর সাথে rank হবে না।
+| 3. শুধু PASS student Overall Position পাবে।
+| 4. Displayed GPA (2 decimal) বেশি হলে Position ভালো।
+| 5. Total Mark একদম ব্যবহার হবে না।
+| 6. Same displayed GPA = Same dense Position.
+| 7. Fail student-এর Overall Position blank থাকবে।
+|--------------------------------------------------------------------------
+*/
+$overall_position_by_student_id = [];
+
+$overallClassStmt = $pdo_att->prepare(
+    "SELECT *
+     FROM $db_att.students
+     WHERE TRIM(class) = ?
+     ORDER BY section ASC,
+              CAST(roll_number AS UNSIGNED) ASC,
+              roll_number ASC"
+);
+
+$overallClassStmt->execute([
+    $class_name
+]);
+
+$overall_class_students =
+    $overallClassStmt->fetchAll(
+        PDO::FETCH_ASSOC
+    );
+
+$overall_group_rows = [
+    'Science' => [],
+    'Commerce' => [],
+    'Arts' => [],
+];
+
+foreach (
+    $overall_class_students
+    as $overall_student
+) {
+    /*
+     * Section থেকে Group detect:
+     * SC-A1 / SC-A2       => Science
+     * B.S-A / B.S-B/B.S-C => Commerce
+     * Hum-A / Hum-B        => Arts
+     */
+    $overall_group =
+        detectSeniorGroupFromSection(
+            (string)(
+                $overall_student['section']
+                ?? ''
+            )
+        );
+
+    if (
+        !isset(
+            $overall_group_rows[
+                $overall_group
+            ]
+        )
+    ) {
+        continue;
+    }
+
+    $overall_result =
+        calculateSeniorOverallRankResult(
+            $pdo_result,
+            $db_res,
+            $overall_student,
+            $subjects,
+            (int)$exam_id
+        );
+
+    if (
+        !empty(
+            $overall_result[
+                'is_fail'
+            ]
+        )
+    ) {
+        continue;
+    }
+
+    $overall_group_rows[
+        $overall_group
+    ][] = [
+        'student_id' =>
+            (int)$overall_student['id'],
+
+        'roll_number' =>
+            (string)(
+                $overall_student[
+                    'roll_number'
+                ]
+                ?? ''
+            ),
+
+        'section' =>
+            (string)(
+                $overall_student[
+                    'section'
+                ]
+                ?? ''
+            ),
+
+        'gpa' => round(
+            (float)$overall_result[
+                'calculated_gpa'
+            ],
+            2
+        ),
+    ];
+}
+
+/*
+ * Science / Commerce / Arts প্রতিটি Group আলাদা rank হবে।
+ */
+foreach (
+    $overall_group_rows
+    as $overall_group_name
+        => $overall_rank_rows
+) {
+    usort(
+        $overall_rank_rows,
+        function ($a, $b) {
+            if (
+                $a['gpa']
+                !== $b['gpa']
+            ) {
+                return (
+                    $a['gpa']
+                    < $b['gpa']
+                ) ? 1 : -1;
+            }
+
+            /*
+             * Same GPA = Same Position.
+             * Section/Roll শুধু stable order;
+             * rank calculation-এ effect নেই।
+             */
+            $sectionCompare =
+                strnatcasecmp(
+                    $a['section'],
+                    $b['section']
+                );
+
+            if (
+                $sectionCompare
+                !== 0
+            ) {
+                return $sectionCompare;
+            }
+
+            return
+                (int)$a[
+                    'roll_number'
+                ]
+                <=>
+                (int)$b[
+                    'roll_number'
+                ];
+        }
+    );
+
+    $overallDensePosition = 0;
+    $overallPreviousGpa = null;
+
+    foreach (
+        $overall_rank_rows
+        as $overallRow
+    ) {
+        if (
+            $overallPreviousGpa
+                === null
+            ||
+            $overallRow['gpa']
+                !== $overallPreviousGpa
+        ) {
+            $overallDensePosition++;
+
+            $overallPreviousGpa =
+                $overallRow['gpa'];
+        }
+
+        $overall_position_by_student_id[
+            (int)$overallRow[
+                'student_id'
+            ]
+        ] = $overallDensePosition;
+    }
+}
+
 // Single/selected roll অনুযায়ী শুধু প্রয়োজনীয় page render হবে।
 $render_student_ids = array_map(
     'intval',
@@ -1575,6 +2215,37 @@ foreach($student_result_pages as $page_data):
         $position_text = ordinalPosition(
             $position_number
         );
+    }
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | OVERALL POSITION DISPLAY
+    |--------------------------------------------------------------------------
+    | Fail student-এর ঘর সম্পূর্ণ ফাঁকা থাকবে।
+    |--------------------------------------------------------------------------
+    */
+    if (
+        !empty($is_fail)
+        ||
+        strtoupper(
+            (string)$final_lg
+        ) === 'F'
+    ) {
+        $overall_position_text = '';
+    } else {
+        $overall_position_number =
+            $overall_position_by_student_id[
+                (int)$student['id']
+            ]
+            ?? 0;
+
+        $overall_position_text =
+            $overall_position_number > 0
+                ? ordinalPosition(
+                    $overall_position_number
+                )
+                : '';
     }
 
     // Physical Education/Health and Career Education stay excluded from
@@ -1824,6 +2495,16 @@ foreach($student_result_pages as $page_data):
             <div class="result-summary-item result-summary-comment">
                 <div class="result-summary-label">Comment</div>
                 <div class="result-summary-value"><?= $result_comment ?></div>
+            </div>
+        </div>
+
+        <div class="overall-position-summary">
+            <div class="overall-position-label">
+                Overall Position
+            </div>
+
+            <div class="overall-position-value">
+                <?= $overall_position_text ?>
             </div>
         </div>
 

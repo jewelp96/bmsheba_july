@@ -1831,6 +1831,10 @@ function processStudentResult(
                 ),
             'grade' =>
                 $grade,
+            'final_lg' =>
+                $grade,
+            'is_fail' =>
+                ($isFail || strtoupper((string)$grade) === 'F'),
             'fail_count' =>
                 count($failSubjects),
             'fail_subjects' =>
@@ -2402,11 +2406,60 @@ function processStudentResult(
             ),
         'grade' =>
             $grade,
+        'final_lg' =>
+            $grade,
+        'is_fail' =>
+            ($isFail || strtoupper((string)$grade) === 'F'),
         'fail_count' =>
             count($failSubjects),
         'fail_subjects' =>
             $failSubjects,
     ];
+}
+
+/*
+|--------------------------------------------------------------------------
+| FINAL MERIT STATUS / RANK HELPERS
+|--------------------------------------------------------------------------
+| Marksheet-এর final LG = F হলে Merit List-এ student অবশ্যই Fail।
+| Official GPA merit rank displayed GPA (2 decimal) দিয়েই হবে।
+| Same GPA = Same Rank; Total Mark official GPA rank-এ ব্যবহার হবে না।
+|--------------------------------------------------------------------------
+*/
+function meritResultIsFailedResult(array $result): bool
+{
+    return (
+        !empty($result['is_fail'])
+        || strtoupper(trim((string)($result['final_lg'] ?? $result['grade'] ?? ''))) === 'F'
+        || (int)($result['fail_count'] ?? 0) > 0
+    );
+}
+
+function meritResultStableStudentCompare(array $a, array $b): int
+{
+    $sectionCompare = strcasecmp(
+        trim((string)($a['section'] ?? '')),
+        trim((string)($b['section'] ?? ''))
+    );
+
+    if ($sectionCompare !== 0) {
+        return $sectionCompare;
+    }
+
+    $rollA = trim((string)($a['roll_number'] ?? ''));
+    $rollB = trim((string)($b['roll_number'] ?? ''));
+    $rollNumberCompare = ((int)$rollA) <=> ((int)$rollB);
+
+    if ($rollNumberCompare !== 0) {
+        return $rollNumberCompare;
+    }
+
+    $rollTextCompare = strnatcasecmp($rollA, $rollB);
+    if ($rollTextCompare !== 0) {
+        return $rollTextCompare;
+    }
+
+    return ((int)($a['id'] ?? 0)) <=> ((int)($b['id'] ?? 0));
 }
 
 ?>
@@ -2635,34 +2688,121 @@ function processStudentResult(
         }
 
         if(!empty($processed_data)) {
-            // GPA Sorting
+            /*
+             * OFFICIAL GPA MERIT SORTING
+             * 1. Pass আগে, Fail পরে।
+             * 2. Displayed GPA (2 decimal) বেশি হলে ভালো Rank।
+             * 3. Same GPA = Same Rank (Dense Ranking)।
+             * 4. Total Mark GPA Rank-এর tie-breaker নয়।
+             * 5. Fail student-এর Rank = Fail।
+             */
             $gpa_merit = $processed_data;
             usort($gpa_merit, function($a, $b) {
-                if ($a['result']['gpa'] == $b['result']['gpa']) {
-                    return $b['result']['total_mark'] <=> $a['result']['total_mark']; 
+                $aFail = meritResultIsFailedResult($a['result']);
+                $bFail = meritResultIsFailedResult($b['result']);
+
+                if ($aFail !== $bFail) {
+                    return $aFail ? 1 : -1;
                 }
-                return $b['result']['gpa'] <=> $a['result']['gpa'];
+
+                if (!$aFail) {
+                    $gpaA = round((float)$a['result']['gpa'], 2);
+                    $gpaB = round((float)$b['result']['gpa'], 2);
+
+                    if ($gpaA !== $gpaB) {
+                        return ($gpaA < $gpaB) ? 1 : -1;
+                    }
+                }
+
+                // Equal GPA / Fail rows-এর display order stable রাখতে only section+roll+ID.
+                return meritResultStableStudentCompare($a, $b);
             });
 
-            // Mark Sorting
+            $denseRank = 0;
+            $previousDisplayedGpa = null;
+
+            foreach ($gpa_merit as &$rankedStudent) {
+                if (meritResultIsFailedResult($rankedStudent['result'])) {
+                    $rankedStudent['result']['gpa_rank'] = 'Fail';
+                    continue;
+                }
+
+                $displayedGpa = number_format(
+                    (float)$rankedStudent['result']['gpa'],
+                    2,
+                    '.',
+                    ''
+                );
+
+                if (
+                    $previousDisplayedGpa === null
+                    || $displayedGpa !== $previousDisplayedGpa
+                ) {
+                    $denseRank++;
+                    $previousDisplayedGpa = $displayedGpa;
+                }
+
+                $rankedStudent['result']['gpa_rank'] = $denseRank;
+            }
+            unset($rankedStudent);
+
+            /*
+             * Number tab আলাদা analysis view। Official Position নয়।
+             * Fail student-কে numeric rank দেওয়া হবে না।
+             */
             $mark_merit = $processed_data;
             usort($mark_merit, function($a, $b) {
-                return $b['result']['total_mark'] <=> $a['result']['total_mark'];
+                $aFail = meritResultIsFailedResult($a['result']);
+                $bFail = meritResultIsFailedResult($b['result']);
+
+                if ($aFail !== $bFail) {
+                    return $aFail ? 1 : -1;
+                }
+
+                if (!$aFail) {
+                    $totalA = (int)$a['result']['total_mark'];
+                    $totalB = (int)$b['result']['total_mark'];
+
+                    if ($totalA !== $totalB) {
+                        return $totalB <=> $totalA;
+                    }
+                }
+
+                return meritResultStableStudentCompare($a, $b);
             });
 
-            // Fail Analysis
+            $numberRank = 0;
+            foreach ($mark_merit as &$numberStudent) {
+                if (meritResultIsFailedResult($numberStudent['result'])) {
+                    $numberStudent['result']['number_rank'] = 'Fail';
+                    continue;
+                }
+
+                $numberRank++;
+                $numberStudent['result']['number_rank'] = $numberRank;
+            }
+            unset($numberStudent);
+
+            // Pass / Fail / Subject-wise Fail Analysis — final marksheet LG based.
             $fail_analysis = [];
             for($i=1; $i<=8; $i++) $fail_analysis[$i] = [];
             $pass_list = [];
             $fail_list_all = [];
 
             foreach($processed_data as $stu) {
-                $fc = $stu['result']['fail_count'];
-                if($fc == 0) {
+                $isFinalFail = meritResultIsFailedResult($stu['result']);
+                $fc = (int)($stu['result']['fail_count'] ?? 0);
+
+                if(!$isFinalFail) {
                     $pass_list[] = $stu;
                 } else {
                     $fail_list_all[] = $stu;
-                    if($fc <= 8) $fail_analysis[$fc][] = $stu;
+
+                    // Final LG F হলে Fail list-এ থাকবে।
+                    // Subject list থাকলে fail-count অনুযায়ী analysis-এ দেখাবে।
+                    if($fc >= 1 && $fc <= 8) {
+                        $fail_analysis[$fc][] = $stu;
+                    }
                 }
             }
             ?>
@@ -2697,11 +2837,9 @@ function processStudentResult(
                             <table class="table table-bordered table-striped text-center">
                                 <thead class="table-dark"><tr><th>Rank</th><th>ID</th><th>Section</th><th>Roll</th><th>Name</th><th>GPA</th><th>Total Mark</th><th>Grade</th></tr></thead>
                                 <tbody>
-                                    <?php 
-                                    $rank = 1;
-                                    foreach($gpa_merit as $s): ?>
-                                    <tr class="<?php echo ($s['result']['fail_count']>0)?'table-danger':''; ?>">
-                                        <td><?php echo $rank++; ?></td>
+                                    <?php foreach($gpa_merit as $s): ?>
+                                    <tr class="<?php echo meritResultIsFailedResult($s['result']) ? 'table-danger' : ''; ?>">
+                                        <td class="fw-bold"><?php echo meritE($s['result']['gpa_rank'] ?? 'Fail'); ?></td>
                                         <td><?php echo $s['id']; ?></td>
                                         <td><?= meritE($s['section']) ?></td>
                                         <td><?php echo $s['roll_number']; ?></td>
@@ -2724,11 +2862,9 @@ function processStudentResult(
                             <table class="table table-bordered table-striped text-center">
                                 <thead class="table-dark"><tr><th>Rank</th><th>ID</th><th>Section</th><th>Roll</th><th>Name</th><th>Total Mark</th><th>GPA</th></tr></thead>
                                 <tbody>
-                                    <?php 
-                                    $rank = 1;
-                                    foreach($mark_merit as $s): ?>
-                                    <tr>
-                                        <td><?php echo $rank++; ?></td>
+                                    <?php foreach($mark_merit as $s): ?>
+                                    <tr class="<?php echo meritResultIsFailedResult($s['result']) ? 'table-danger' : ''; ?>">
+                                        <td class="fw-bold"><?php echo meritE($s['result']['number_rank'] ?? 'Fail'); ?></td>
                                         <td><?php echo $s['id']; ?></td>
                                         <td><?= meritE($s['section']) ?></td>
                                         <td><?php echo $s['roll_number']; ?></td>
@@ -2768,7 +2904,7 @@ function processStudentResult(
                                         <thead><tr><th>Section</th><th>Roll</th><th>Name</th><th>Fail Sub</th></tr></thead>
                                         <tbody>
                                             <?php foreach($fail_list_all as $s): ?>
-                                                <tr><td><?= meritE($s['section']) ?></td><td><?php echo $s['roll_number']; ?></td><td><?php echo $s['name']; ?></td><td><span class="badge bg-danger"><?php echo $s['result']['fail_count']; ?></span></td></tr>
+                                                <tr><td><?= meritE($s['section']) ?></td><td><?php echo $s['roll_number']; ?></td><td><?php echo $s['name']; ?></td><td><span class="badge bg-danger"><?php echo max(1, (int)($s['result']['fail_count'] ?? 0)); ?></span></td></tr>
                                             <?php endforeach; ?>
                                         </tbody>
                                     </table>

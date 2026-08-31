@@ -96,6 +96,8 @@ if (
 }
 
 include __DIR__ . '/header_teacher.php';
+/* Live Teacher Tracking */
+require_once __DIR__ . '/teacher_presence_tracker.php';
 
 if (file_exists(__DIR__ . '/log_function.php')) {
     include __DIR__ . '/log_function.php';
