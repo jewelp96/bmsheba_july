@@ -12,7 +12,7 @@ if (!isset($_SESSION['user_id']) || !in_array($_SESSION['role'], ['teacher', 'ad
 $api_info = [
     'url'       => 'http://bulksmsbd.net/api/smsapi',
     'api_key'   => 'jTwFY0duEJSLBlXQpnbi',
-    'sender_id' => '880961762397'
+    'sender_id' => '8809617623972'
 ];
 
 function sendSMS($phone, $message, $api_info) {

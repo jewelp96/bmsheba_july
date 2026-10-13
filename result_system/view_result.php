@@ -8,7 +8,7 @@ if(!isset($_SESSION['user_id'])) {
     exit;
 }
 
-include 'header.php'; 
+include 'header.php';
 include 'db_config.php';
 
 $host_name = $_SERVER['HTTP_HOST'];
@@ -42,7 +42,6 @@ function normalizeTabulationGroup($group) {
     return 'Common';
 }
 
-
 function detectTabulationGroupFromSection($sectionName): string {
     $key = strtoupper(
         preg_replace(
@@ -56,26 +55,18 @@ function detectTabulationGroupFromSection($sectionName): string {
     if (
         in_array(
             $key,
-            [
-                'SCA1',
-                'SCA2'
-            ],
+            ['SCA1', 'SCA2'],
             true
         )
     ) {
         return 'Science';
     }
 
-    // Business Studies / Commerce:
-    // B.S-A, B.S-B, B.S-C, BS-A, BS-B, BS-C
+    // Business Studies / Commerce
     if (
         in_array(
             $key,
-            [
-                'BSA',
-                'BSB',
-                'BSC'
-            ],
+            ['BSA', 'BSB', 'BSC'],
             true
         )
     ) {
@@ -95,7 +86,6 @@ function detectTabulationGroupFromSection($sectionName): string {
 
     return '';
 }
-
 
 function normalizeTabulationSubjectName($name) {
     $name = strtolower(trim((string)$name));
@@ -134,25 +124,22 @@ function isTabulationSubjectAllowedForGroup($subjectName, $group) {
         return true;
     }
 
-    // শুধু Math/Mathematics exact name common। Higher Math এখানে common নয়।
+    // শুধু Math/Mathematics exact name common
     if (in_array($normalized, ['math', 'mathematic', 'mathematics'], true)) {
         return true;
     }
 
-    // BGS শুধু Science group-এর জন্য।
     $scienceSubjects = [
         'bgs', 'bangladesh and global', 'bangladesh and global studies',
         'higher math', 'physics', 'chemistry', 'biology'
     ];
 
-    // Commerce group-এ BGS থাকবে না।
     $commerceSubjects = [
         'science', 'general science',
         'accounting', 'finance', 'banking', 'entrepreneurship',
         'agri', 'agriculture'
     ];
 
-    // Arts group-এও BGS থাকবে না।
     $artsSubjects = [
         'science', 'general science',
         'history', 'civics', 'geography',
@@ -171,19 +158,16 @@ function isTabulationSubjectAllowedForGroup($subjectName, $group) {
         return tabulationSubjectContainsAny($subjectName, $artsSubjects);
     }
 
-    // Group assignment না থাকলে পুরোনো behaviour বজায় রাখতে সব subject দেখাবে।
     return true;
 }
 
 function shouldShowTabulationPractical(array $subject, $className) {
     $classNumber = (int)preg_replace('/[^0-9]/', '', (string)$className);
 
-    // Class 9–10: database-এ practical full mark থাকলেই P column দেখাবে।
     if (in_array($classNumber, [9, 10], true)) {
         return (int)($subject['prac_full'] ?? 0) > 0;
     }
 
-    // Class 6–8-এর আগের rule অপরিবর্তিত।
     $isJunior = in_array($classNumber, [6, 7, 8], true);
     $isIct = stripos((string)$subject['subject_name'], 'ICT') !== false;
 
@@ -237,19 +221,13 @@ function tabulationMarkRowHasActualValue($row): bool {
     }
 
     foreach (
-        [
-            'written_mark',
-            'mcq_mark',
-            'practical_mark',
-            'total_mark'
-        ]
+        ['written_mark', 'mcq_mark', 'practical_mark', 'total_mark']
         as $field
     ) {
         if (!array_key_exists($field, $row)) {
             continue;
         }
 
-        // -1 = Absent; এটাও actual saved input.
         if ((float)$row[$field] != 0.0) {
             return true;
         }
@@ -482,13 +460,9 @@ function getTabulationFinalSubjectMarks(
     ];
 }
 
-
 /*
 |--------------------------------------------------------------------------
 | OPTIONAL / 4TH SUBJECT MARK RESOLVER FOR TABULATION
-|--------------------------------------------------------------------------
-| Exact subject_id-তে mark না থাকলে same Student + Same Exam-এর
-| Biology / Higher Math / Agriculture same-name/key mark row ব্যবহার করবে।
 |--------------------------------------------------------------------------
 */
 function getTabulationFinalSubjectMarksResolved(
@@ -579,8 +553,6 @@ function calculateTabulationStudentResult(
         ?? 0
     );
 
-    // Current class-এর exact resolved optional subject ID.
-    // এটি থাকলে tabulation আর old/duplicate ID দিয়ে সিদ্ধান্ত নেবে না।
     $resolvedOptionalSubjectId = (int)(
         $student['resolved_optional_subject_id']
         ?? 0
@@ -593,9 +565,6 @@ function calculateTabulationStudentResult(
         )
     );
 
-    // optional_subject_id source of truth.
-    // ID current subject list-এর সাথে mismatch হলেও saved subject name/key
-    // দিয়ে Biology / Higher Math / Agriculture identify হবে।
     if (
         $optionalSubjectName === '' &&
         $optionalSubjectId > 0
@@ -619,20 +588,6 @@ function calculateTabulationStudentResult(
             $optionalSubjectName
         );
 
-    /*
-    |--------------------------------------------------------------------------
-    | FINAL OPTIONAL SUBJECT RESOLUTION - CLASS 9/10
-    |--------------------------------------------------------------------------
-    | Science:
-    |   students.optional_subject_id/name অনুযায়ী Biology অথবা Higher Math.
-    |   কোনো guessing হবে না।
-    |
-    | Commerce / Arts:
-    |   saved optional first; missing/mismatch হলে Agri Studies fallback.
-    |
-    | ফলে SC-A1/SC-A2, B.S-A/B/C, Hum সব section একই calculation পাবে।
-    |--------------------------------------------------------------------------
-    */
     $normalizedSectionGroup =
         normalizeTabulationGroup(
             $sectionGroup
@@ -654,6 +609,11 @@ function calculateTabulationStudentResult(
     $totalMarks = 0.0;
     $gpaSum = 0.0;
     $isFail = false;
+
+    // ============================================================
+    // NEW: Fail subject visual underline-এর জন্য
+    // ============================================================
+    $failedSubjectIds = [];
 
     $optionalBonusMark = 0.0;
     $optionalBonusGp = 0.0;
@@ -807,6 +767,10 @@ function calculateTabulationStudentResult(
 
             if ($subFail || $gp == 0.00) {
                 $isFail = true;
+
+                // NEW: combined fail হলে দুই paper-এই underline
+                $failedSubjectIds[$subjectId] = true;
+                $failedSubjectIds[(int)$partnerSubject['id']] = true;
             }
 
             $totalMarks += $combinedTotal;
@@ -815,7 +779,7 @@ function calculateTabulationStudentResult(
             continue;
         }
 
-        // Class 6-8: marksheet-এর exact rule.
+        // Class 6-8
         if (in_array($classNumber, [6, 7, 8], true)) {
             if (
                 isJuniorTabulationExtraSubject(
@@ -837,6 +801,9 @@ function calculateTabulationStudentResult(
                 $gp == 0.00
             ) {
                 $isFail = true;
+
+                // NEW
+                $failedSubjectIds[$subjectId] = true;
             }
 
             $totalMarks += (float)$data['total'];
@@ -845,15 +812,13 @@ function calculateTabulationStudentResult(
             continue;
         }
 
-        // Class 9-10: marksheet-এর exact rule.
+        // Class 9-10
         if (in_array($classNumber, [9, 10], true)) {
             $isExtra =
                 isSeniorTabulationExtraSubject(
                     $subject['subject_name']
                 );
 
-            // Exact ID mismatch হলেও normalized subject key match হলে
-            // একই 4th subject হিসেবেই ধরা হবে।
             $isOptional = (
                 !$isExtra &&
                 $isOptionalCandidate
@@ -882,26 +847,19 @@ function calculateTabulationStudentResult(
                     $subject['full_mark']
                 );
 
+            // NEW:
+            // Required component fail / subject GP 0 হলে underline.
+            // Optional subject fail হলেও visual indication থাকবে।
+            if ($subFail || $gp == 0.00) {
+                $failedSubjectIds[$subjectId] = true;
+            }
+
             if ($isExtra) {
                 continue;
             }
 
             if ($isOptional) {
                 if (!$optionalBonusApplied) {
-                    /*
-                     * FINAL 4TH SUBJECT RULE:
-                     *
-                     * Optional subject-এর CQ / MCQ / Practical
-                     * প্রতিটি required component আলাদাভাবে pass করতে হবে।
-                     *
-                     * কোনো এক component fail করলে:
-                     *   Optional Bonus Mark = 0
-                     *   Optional Bonus GP   = 0
-                     *
-                     * সব component pass করলে:
-                     *   Optional Bonus Mark = max(0, Total - 40)
-                     *   Optional Bonus GP   = max(0, GP - 2.00)
-                     */
                     if (!$subFail) {
                         $optionalBonusMark = max(
                             0,
@@ -950,19 +908,22 @@ function calculateTabulationStudentResult(
         'is_fail' => $isFail,
         'optional_bonus_mark' => $optionalBonusMark,
         'optional_bonus_gp' => $optionalBonusGp,
+
+        // NEW: display-only fail subject list
+        'failed_subject_ids' => $failedSubjectIds,
     ];
 }
 
 if(isset($_POST['search'])) {
-    
+
     $req_class = $_POST['class_name'];
     $req_section = $_POST['section_name'];
 
     // 🛡️ সিকিউরিটি চেক
-    if(isset($_SESSION['user_type']) && $_SESSION['user_type'] != 'admin') { 
+    if(isset($_SESSION['user_type']) && $_SESSION['user_type'] != 'admin') {
         $teacher_id = $_SESSION['user_id'];
         $teacher_name = $_SESSION['username'];
-        
+
         $chk_sql = "SELECT * FROM class_teachers WHERE (teacher_id = ? OR teacher_id = ?) AND class_name = ? AND section_name = ?";
         $chk_stmt = $pdo_result->prepare($chk_sql);
         $chk_stmt->execute([$teacher_id, $teacher_name, $req_class, $req_section]);
@@ -983,15 +944,9 @@ if(isset($_POST['search'])) {
     $class_name = $req_class;
     $section_name = $req_section;
 
-    // Class 9–10-এর section/group শনাক্ত করা
     $class_number = (int)preg_replace('/[^0-9]/', '', (string)$class_name);
 
     if (in_array($class_number, [9, 10], true)) {
-        /*
-         * Marksheet-এর মতো section name আগে group ধরবে।
-         * এতে B.S-C / SC-A1 / SC-A2 / Hum section DB group row mismatch হলেও
-         * সঠিক group পাওয়া যাবে।
-         */
         $section_group =
             detectTabulationGroupFromSection(
                 $section_name
@@ -1037,7 +992,6 @@ if(isset($_POST['search'])) {
     $stmt->execute([':cls' => $class_name]);
     $subjects = $stmt->fetchAll();
 
-    // Class 9–10: assigned group অনুযায়ী subject filter
     if (in_array($class_number, [9, 10], true)) {
         $subjects = array_values(array_filter(
             $subjects,
@@ -1050,11 +1004,7 @@ if(isset($_POST['search'])) {
         ));
     }
 
-    /*
-     * Subject order fix:
-     * Bangla-II যেকোনো ID-তে থাকলেও Bangla-I-এর ঠিক পরের column-এ দেখাবে।
-     * অন্য সব subject-এর আগের order অপরিবর্তিত থাকবে।
-     */
+    // Bangla-II order fix
     $bangla_first_index = null;
     $bangla_second_index = null;
 
@@ -1093,7 +1043,6 @@ if(isset($_POST['search'])) {
 
         array_splice($subjects, $bangla_second_index, 1);
 
-        // Bangla-II আগে থাকলে Bangla-I-এর index এক ধাপ কমে যাবে।
         if ($bangla_second_index < $bangla_first_index) {
             $bangla_first_index--;
         }
@@ -1106,11 +1055,7 @@ if(isset($_POST['search'])) {
         );
     }
 
-    /*
-     * Commerce subject order fix:
-     * Agri Studies/Agriculture, Business Entrepreneurship-এর ঠিক পরে থাকবে।
-     * অন্য subject-এর আগের order অপরিবর্তিত থাকবে।
-     */
+    // Commerce subject order fix
     $business_entrepreneurship_index = null;
     $agri_subject_index = null;
 
@@ -1157,20 +1102,6 @@ if(isset($_POST['search'])) {
     }
 
     // ২. স্টুডেন্ট আনা
-    /*
-    |--------------------------------------------------------------------------
-    | IMPORTANT: SAME SOURCE AS MARKSHEET
-    |--------------------------------------------------------------------------
-    | Student + optional_subject_id attendance DB থেকে $pdo_att দিয়ে load হবে।
-    | এরপর optional subject name result DB থেকে $pdo_result দিয়ে resolve হবে।
-    |
-    | এতে Class 9/10-এর:
-    | SC-A1 / SC-A2
-    | B.S-A / B.S-B / B.S-C
-    | Hum / Arts
-    | সব section-এ একই optional subject rule কাজ করবে।
-    |--------------------------------------------------------------------------
-    */
     $stu_sql = "SELECT
                     id,
                     name,
@@ -1200,11 +1131,6 @@ if(isset($_POST['search'])) {
 
     $students = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    /*
-     * optional_subject_id -> subject_name map result DB থেকে load.
-     * Exact ID current class-এর ID না হলেও old/duplicate subject row-এর
-     * name পাওয়া যাবে; পরে normalized key দিয়ে current subject match হবে।
-     */
     $optionalIds = [];
 
     foreach ($students as $studentRow) {
@@ -1215,11 +1141,6 @@ if(isset($_POST['search'])) {
         }
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | OPTIONAL ID -> SAVED SUBJECT NAME
-    |--------------------------------------------------------------------------
-    */
     $optionalSubjectNameById = [];
 
     if (!empty($optionalIds)) {
@@ -1257,14 +1178,6 @@ if(isset($_POST['search'])) {
         }
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | CURRENT CLASS OPTIONAL SUBJECT MAP
-    |--------------------------------------------------------------------------
-    | Class 9/10 current $subjects list থেকে Biology/Higher Math/Agri-এর
-    | exact current subject ID map তৈরি করা হচ্ছে।
-    |--------------------------------------------------------------------------
-    */
     $currentOptionalSubjectIdByKey = [];
 
     foreach ($subjects as $currentSubjectRow) {
@@ -1304,10 +1217,6 @@ if(isset($_POST['search'])) {
                 $savedOptionalName
             );
 
-        /*
-         * যদি saved subject ID current class list-এর exact ID হয়,
-         * exact ID-ই ব্যবহার হবে।
-         */
         $resolvedOptionalId = 0;
 
         foreach ($subjects as $currentSubjectRow) {
@@ -1335,10 +1244,6 @@ if(isset($_POST['search'])) {
             }
         }
 
-        /*
-         * Old/duplicate Class 9/10 ID হলে saved name/key দিয়ে
-         * current Class 10 subject ID resolve হবে।
-         */
         if (
             $resolvedOptionalId === 0
             &&
@@ -1356,10 +1261,6 @@ if(isset($_POST['search'])) {
                 ];
         }
 
-        /*
-         * Commerce / Arts safe fallback:
-         * Agri Studies-ই একমাত্র optional।
-         */
         $studentSectionGroup =
             detectTabulationGroupFromSection(
                 (string)(
@@ -1397,11 +1298,6 @@ if(isset($_POST['search'])) {
                 ];
         }
 
-        /*
-         * Science:
-         * Biology/Higher Math কখনো guess করা হবে না।
-         * Saved optional ID/name দিয়েই resolve হতে হবে।
-         */
         $studentRow['optional_subject_name'] =
             $savedOptionalName;
 
@@ -1422,7 +1318,11 @@ if(isset($_POST['search'])) {
                      WHERE m.exam_id IN (:eid1, :eid2)
                        AND m.class_name = :cls";
         $stmt = $pdo_result->prepare($mark_sql);
-        $stmt->execute([':eid1' => $exam_id, ':eid2' => $prev_exam_id, ':cls' => $class_name]);
+        $stmt->execute([
+            ':eid1' => $exam_id,
+            ':eid2' => $prev_exam_id,
+            ':cls' => $class_name
+        ]);
     } else {
         $mark_sql = "SELECT
                         m.*,
@@ -1433,9 +1333,12 @@ if(isset($_POST['search'])) {
                      WHERE m.exam_id = :eid
                        AND m.class_name = :cls";
         $stmt = $pdo_result->prepare($mark_sql);
-        $stmt->execute([':eid' => $exam_id, ':cls' => $class_name]);
+        $stmt->execute([
+            ':eid' => $exam_id,
+            ':cls' => $class_name
+        ]);
     }
-    
+
     $all_marks = $stmt->fetchAll();
 
     $marks_by_exam = [];
@@ -1465,11 +1368,25 @@ if(isset($_POST['search'])) {
 
 function getGradeFromScore($obtained, $full_mark, $pdo) {
     if($full_mark <= 0) return ['grade' => 'N/A', 'point' => 0.00];
+
     $pct = round(($obtained / $full_mark) * 100);
-    $stmt = $pdo->prepare("SELECT * FROM grading_system WHERE :p BETWEEN min_mark AND max_mark LIMIT 1");
+
+    $stmt = $pdo->prepare(
+        "SELECT * FROM grading_system
+         WHERE :p BETWEEN min_mark AND max_mark
+         LIMIT 1"
+    );
+
     $stmt->execute([':p' => $pct]);
     $res = $stmt->fetch();
-    if($res) return ['grade' => $res['letter_grade'], 'point' => $res['grade_point']];
+
+    if($res) {
+        return [
+            'grade' => $res['letter_grade'],
+            'point' => $res['grade_point']
+        ];
+    }
+
     return ['grade' => 'F', 'point' => 0.00];
 }
 ?>
@@ -1478,44 +1395,135 @@ function getGradeFromScore($obtained, $full_mark, $pdo) {
 <html>
 <head>
     <title>Tabulation Sheet</title>
+
     <style>
-        body { background: white; font-family: 'Times New Roman', sans-serif; padding: 20px; }
-        .table-responsive { overflow-x: auto; }
-        .table-bordered th, .table-bordered td { border: 1px solid #000 !important; vertical-align: middle; text-align: center; padding: 3px; font-size: 11px; }
-        .head-dark { background-color: #f2f2f2; font-weight: bold; }
-        
+        body {
+            background: white;
+            font-family: 'Times New Roman', sans-serif;
+            padding: 20px;
+        }
+
+        .table-responsive {
+            overflow-x: auto;
+        }
+
+        .table-bordered th,
+        .table-bordered td {
+            border: 1px solid #000 !important;
+            vertical-align: middle;
+            text-align: center;
+            padding: 3px;
+            font-size: 11px;
+        }
+
+        .head-dark {
+            background-color: #f2f2f2;
+            font-weight: bold;
+        }
+
+        /* =========================================================
+           NEW: Fail subject number visual indication
+           ========================================================= */
+        .tabulation-fail-mark {
+            color: #dc0000 !important;
+            font-weight: 900 !important;
+            text-decoration-line: underline !important;
+            text-decoration-color: #dc0000 !important;
+            text-decoration-thickness: 2px !important;
+            text-underline-offset: 2px !important;
+        }
+
         @media print {
-            .no-print { display: none !important; }
-            @page { size: legal landscape; margin: 5mm; }
-            body { padding: 0; font-size: 10px; }
-            .table-bordered th, .table-bordered td { font-size: 9px !important; padding: 2px !important; }
-            .card { border: none !important; box-shadow: none !important; }
+            .no-print {
+                display: none !important;
+            }
+
+            @page {
+                size: legal landscape;
+                margin: 5mm;
+            }
+
+            body {
+                padding: 0;
+                font-size: 10px;
+            }
+
+            .table-bordered th,
+            .table-bordered td {
+                font-size: 9px !important;
+                padding: 2px !important;
+            }
+
+            .card {
+                border: none !important;
+                box-shadow: none !important;
+            }
+
+            /* Print-এও fail underline থাকবে */
+            .tabulation-fail-mark {
+                color: #dc0000 !important;
+                font-weight: 900 !important;
+                text-decoration: underline !important;
+                text-decoration-thickness: 2px !important;
+            }
         }
     </style>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+
+    <link
+        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css"
+        rel="stylesheet"
+    >
 </head>
+
 <body>
 
 <div class="container-fluid">
     <?php if(!empty($students)): ?>
-    
+
     <div class="text-end mb-2 no-print">
-        <button onclick="window.print()" class="btn btn-success fw-bold"><i class="fas fa-print"></i> প্রিন্ট করুন</button>
+        <button
+            onclick="window.print()"
+            class="btn btn-success fw-bold"
+        >
+            <i class="fas fa-print"></i>
+            প্রিন্ট করুন
+        </button>
     </div>
 
     <div class="text-center mb-3">
-        <h3 class="m-0 fw-bold text-uppercase">BM UNION SCHOOL & COLLEGE</h3>
-        <p class="m-0 fw-bold small">Bandar, Narayanganj</p>
-        <h6 class="mt-1 text-decoration-underline fw-bold">TABULATION SHEET (<?php echo ucfirst(str_replace('_', ' ', $result_type)); ?>)</h6>
-        <p class="m-0 small"><strong>Class:</strong> <?php echo $class_name; ?> | <strong>Section:</strong> <?php echo $section_name; ?></p>
+        <h3 class="m-0 fw-bold text-uppercase">
+            BM UNION SCHOOL & COLLEGE
+        </h3>
+
+        <p class="m-0 fw-bold small">
+            Bandar, Narayanganj
+        </p>
+
+        <h6 class="mt-1 text-decoration-underline fw-bold">
+            TABULATION SHEET
+            (<?php echo ucfirst(str_replace('_', ' ', $result_type)); ?>)
+        </h6>
+
+        <p class="m-0 small">
+            <strong>Class:</strong>
+            <?php echo $class_name; ?>
+
+            |
+
+            <strong>Section:</strong>
+            <?php echo $section_name; ?>
+        </p>
     </div>
 
     <div class="table-responsive">
         <table class="table table-bordered table-sm mb-0">
             <thead class="head-dark">
                 <tr>
-                    <th rowspan="2" style="width: 120px;">Student Info</th>
-                    <?php foreach($subjects as $sub): 
+                    <th rowspan="2" style="width: 120px;">
+                        Student Info
+                    </th>
+
+                    <?php foreach($subjects as $sub):
                         $display_full =
                             ($result_type == 'grand_final')
                                 ? $sub['full_mark'] * 2
@@ -1537,17 +1545,38 @@ function getGradeFromScore($obtained, $full_mark, $pdo) {
                             ? 1
                             : ($show_practical ? 5 : 4);
                     ?>
-                        <th colspan="<?php echo $colspan; ?>" class="text-uppercase" style="border-bottom: 2px solid #000;">
-                            <?php echo substr($sub['subject_name'], 0, 10); ?> 
-                            <br> <span class="fw-normal" style="font-size: 9px;">(FM: <?php echo $display_full; ?>)</span>
+                        <th
+                            colspan="<?php echo $colspan; ?>"
+                            class="text-uppercase"
+                            style="border-bottom: 2px solid #000;"
+                        >
+                            <?php echo substr($sub['subject_name'], 0, 10); ?>
+
+                            <br>
+
+                            <span
+                                class="fw-normal"
+                                style="font-size: 9px;"
+                            >
+                                (FM: <?php echo $display_full; ?>)
+                            </span>
                         </th>
                     <?php endforeach; ?>
 
-                    <th rowspan="2" style="background-color: #eee;">Total</th>
-                    <th rowspan="2">GPA</th>
+                    <th
+                        rowspan="2"
+                        style="background-color: #eee;"
+                    >
+                        Total
+                    </th>
+
+                    <th rowspan="2">
+                        GPA
+                    </th>
                 </tr>
+
                 <tr>
-                    <?php foreach($subjects as $sub): 
+                    <?php foreach($subjects as $sub):
                         $total_only =
                             isTabulationTotalOnlySubject(
                                 $sub,
@@ -1561,15 +1590,24 @@ function getGradeFromScore($obtained, $full_mark, $pdo) {
                             );
                     ?>
                         <?php if($total_only): ?>
-                            <th style="background-color: #ddd;">T</th>
+                            <th style="background-color: #ddd;">
+                                T
+                            </th>
                         <?php else: ?>
                             <th>CQ</th>
                             <th>MCQ</th>
+
                             <?php if($show_practical): ?>
                                 <th>P</th>
                             <?php endif; ?>
-                            <th style="background-color: #ddd;">T</th>
-                            <th style="background-color: #d1ecf1;">Av</th>
+
+                            <th style="background-color: #ddd;">
+                                T
+                            </th>
+
+                            <th style="background-color: #d1ecf1;">
+                                Av
+                            </th>
                         <?php endif; ?>
                     <?php endforeach; ?>
                 </tr>
@@ -1598,17 +1636,31 @@ function getGradeFromScore($obtained, $full_mark, $pdo) {
                     $final_gpa =
                         (float)$student_result['gpa'];
 
+                    // NEW
+                    $failed_subject_ids =
+                        $student_result['failed_subject_ids']
+                        ?? [];
+
                     $divisor =
                         ($result_type == 'grand_final')
                             ? 2
                             : 1;
                 ?>
+
                 <tr>
                     <td class="text-start ps-1">
-                        <div class="fw-bold"><?php echo $stu['name']; ?></div>
-                        <div class="text-muted" style="font-size: 10px;">
-                            Rl: <?php echo $stu['roll_number']; ?>
+                        <div class="fw-bold">
+                            <?php echo $stu['name']; ?>
                         </div>
+
+                        <div
+                            class="text-muted"
+                            style="font-size: 10px;"
+                        >
+                            Rl:
+                            <?php echo $stu['roll_number']; ?>
+                        </div>
+
                         <!-- Optional Debug:
                              saved_id=<?= (int)($stu['optional_subject_id'] ?? 0) ?>
                              resolved_id=<?= (int)($stu['resolved_optional_subject_id'] ?? 0) ?>
@@ -1619,6 +1671,17 @@ function getGradeFromScore($obtained, $full_mark, $pdo) {
                     <?php foreach($subjects as $sub): ?>
                         <?php
                             $sub_id = (int)$sub['id'];
+
+                            // NEW: এই subject fail কি না
+                            $is_subject_fail =
+                                !empty(
+                                    $failed_subject_ids[$sub_id]
+                                );
+
+                            $fail_mark_class =
+                                $is_subject_fail
+                                    ? 'tabulation-fail-mark'
+                                    : '';
 
                             $total_only =
                                 isTabulationTotalOnlySubject(
@@ -1645,7 +1708,8 @@ function getGradeFromScore($obtained, $full_mark, $pdo) {
 
                                 if($total_only) {
                                     echo
-                                        "<td style='background:#f9f9f9; font-weight:bold;'>"
+                                        "<td class='{$fail_mark_class}'
+                                             style='background:#f9f9f9; font-weight:bold;'>"
                                         . number_format($sub_avg, 0)
                                         . "</td>";
                                 } else {
@@ -1663,13 +1727,17 @@ function getGradeFromScore($obtained, $full_mark, $pdo) {
                                             . "</td>";
                                     }
 
+                                    // NEW: Fail হলে Total underline
                                     echo
-                                        "<td style='background:#f9f9f9; font-weight:bold;'>"
+                                        "<td class='{$fail_mark_class}'
+                                             style='background:#f9f9f9; font-weight:bold;'>"
                                         . $obtained
                                         . "</td>";
 
+                                    // NEW: Fail হলে Average underline
                                     echo
-                                        "<td style='background:#e3f2fd;'>"
+                                        "<td class='{$fail_mark_class}'
+                                             style='background:#e3f2fd;'>"
                                         . number_format($sub_avg, 0)
                                         . "</td>";
                                 }
@@ -1689,21 +1757,37 @@ function getGradeFromScore($obtained, $full_mark, $pdo) {
                         ?>
                     <?php endforeach; ?>
 
-                    <td class="fw-bold" style="background: #eee;">
-                        <?php echo number_format($display_total, 0); ?>
+                    <td
+                        class="fw-bold"
+                        style="background: #eee;"
+                    >
+                        <?php
+                        echo number_format(
+                            $display_total,
+                            0
+                        );
+                        ?>
                     </td>
 
                     <td class="fw-bold">
-                        <?php echo number_format($final_gpa, 2); ?>
+                        <?php
+                        echo number_format(
+                            $final_gpa,
+                            2
+                        );
+                        ?>
                     </td>
                 </tr>
                 <?php endforeach; ?>
             </tbody>
         </table>
     </div>
-    
+
     <div class="mt-4 no-print text-center text-muted small">
-        <p>কম্পিউটার জেনারেটেড রিপোর্ট | স্বাক্ষর অপ্রয়োজনীয়</p>
+        <p>
+            কম্পিউটার জেনারেটেড রিপোর্ট |
+            স্বাক্ষর অপ্রয়োজনীয়
+        </p>
     </div>
 
     <?php else: ?>
