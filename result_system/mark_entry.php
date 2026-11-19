@@ -12,6 +12,8 @@ if (!isset($_SESSION['user_id'])) {
 
 include 'header.php';
 include 'db_config.php';
+require_once __DIR__ . '/blind_entry_interceptor.php';
+require_once __DIR__ . '/blind_teacher_privacy_guard.php';
 
 // db_config.php থেকে Local/Live database name নেওয়া হবে
 $db_res = $db_result_name;

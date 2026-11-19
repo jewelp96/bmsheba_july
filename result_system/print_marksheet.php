@@ -4,6 +4,7 @@ session_start();
 if(!isset($_SESSION['user_id'])) { header("Location: login.php"); exit; }
 include 'header.php'; 
 include 'db_config.php';
+require_once __DIR__ . '/blind_teacher_privacy_guard.php';
 
 // DB Config
 $host_name = $_SERVER['HTTP_HOST'];

@@ -497,6 +497,32 @@ include __DIR__ . '/header.php';
     </a>
 </div>
 
+<!-- NEW: Blind Test Manager -->
+<div class="col-6 col-md-4 col-lg-3">
+    <a href="blind_exam_manager.php" class="text-decoration-none">
+        <div class="card dashboard-card bg-gradient-purple-custom text-center py-4">
+            <div class="card-body">
+                <i class="fas fa-user-secret card-icon"></i>
+                <h5 class="fw-bold">Blind Test Manager</h5>
+                <small>Generate & manage code numbers</small>
+            </div>
+        </div>
+    </a>
+</div>
+
+<!-- NEW: Blind Mark Entry -->
+<div class="col-6 col-md-4 col-lg-3">
+    <a href="blind_mark_entry.php" class="text-decoration-none">
+        <div class="card dashboard-card bg-gradient-primary-custom text-center py-4">
+            <div class="card-body">
+                <i class="fas fa-keyboard card-icon"></i>
+                <h5 class="fw-bold">Blind Mark Entry</h5>
+                <small>Enter Test marks by code number</small>
+            </div>
+        </div>
+    </a>
+</div>
+
 
     </div>
 </div>

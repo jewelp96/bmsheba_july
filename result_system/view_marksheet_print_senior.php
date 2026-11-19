@@ -3,6 +3,7 @@
 session_start();
 error_reporting(0);
 include 'db_config.php';
+require_once __DIR__ . '/marksheet_present_helper.php';
 
 $host_name = $_SERVER['HTTP_HOST'];
 $is_localhost = ($host_name == 'localhost' || $host_name == '127.0.0.1');
@@ -1479,6 +1480,12 @@ $student_result_pages = [];
 
 foreach($all_students as $student) {
     $att = getAttendance($pdo_att, $db_att, $student['id'], $student['class']);
+    $att['present'] = (int)$att['present'] + getMarksheetExtraPresentDays(
+        $pdo_result,
+        (int)$exam_id,
+        (string)$student['class'],
+        (string)$student['section']
+    );
     $q_ex = $pdo_result->prepare("SELECT exam_name, session_year FROM $db_res.exams WHERE id=?");
     $q_ex->execute([$exam_id]);
     $ex_info = $q_ex->fetch();

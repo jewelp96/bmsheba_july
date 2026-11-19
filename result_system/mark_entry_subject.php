@@ -14,6 +14,8 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 require_once __DIR__ . '/db_config.php';
+require_once __DIR__ . '/blind_entry_interceptor.php';
+require_once __DIR__ . '/blind_teacher_privacy_guard.php';
 
 $login_id = $_SESSION['user_id'];
 $login_name = $_SESSION['username'] ?? '';
