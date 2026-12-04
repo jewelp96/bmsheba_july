@@ -1389,6 +1389,59 @@ function getGradeFromScore($obtained, $full_mark, $pdo) {
 
     return ['grade' => 'F', 'point' => 0.00];
 }
+// Single Exam display only (Class 6–10). Grand Final uses the original table.
+$compact_single_tabulation = ($result_type === 'single') &&
+    in_array(tabulationClassNumber($class_name), [6, 7, 8, 9, 10], true);
+
+$single_display_columns = [];
+$single_pair_ids = [];
+
+if ($compact_single_tabulation) {
+    foreach ($subjects as $sub) {
+        $pair = getTabulationPairedSubjectInfo($sub['subject_name']);
+        if ($pair) {
+            $single_pair_ids[$pair['group']][$pair['part']] = (int)$sub['id'];
+        }
+    }
+
+    foreach ($subjects as $sub) {
+        $id = (int)$sub['id'];
+        $pair = getTabulationPairedSubjectInfo($sub['subject_name']);
+        $name = tabulationSubjectKey($sub['subject_name']);
+        $is_ict = strpos($name, 'ict') !== false ||
+            strpos($name, 'information and communication technology') !== false;
+
+        if ($pair) {
+            $group = $pair['group'];
+            $columns = $group === 'bangla' ? ['cq', 'mcq'] : ['cq'];
+            $has_both = isset($single_pair_ids[$group][1], $single_pair_ids[$group][2]);
+
+            // Combined display totals appear once, after the second paper.
+            if (!$has_both || (int)$pair['part'] === 2) {
+                if ($group === 'bangla') {
+                    $columns[] = 'pair_cq';
+                    $columns[] = 'pair_mcq';
+                    $columns[] = 'pair_total';
+                } else {
+                    $columns[] = 'pair_cq';
+                }
+            }
+        } elseif ($is_ict) {
+            $columns = ['cq', 'mcq', 'prac', 'ict_total'];
+        } elseif (isTabulationTotalOnlySubject($sub, $class_name)) {
+            $columns = ['total'];
+        } else {
+            $columns = ['cq', 'mcq'];
+            if (shouldShowTabulationPractical($sub, $class_name)) {
+                $columns[] = 'prac';
+            }
+            $columns[] = 'total';
+        }
+
+        $single_display_columns[$id] = $columns;
+    }
+}
+
 ?>
 
 <!DOCTYPE html>
@@ -1544,6 +1597,10 @@ function getGradeFromScore($obtained, $full_mark, $pdo) {
                         $colspan = $total_only
                             ? 1
                             : ($show_practical ? 5 : 4);
+
+                        if ($compact_single_tabulation) {
+                            $colspan = count($single_display_columns[(int)$sub['id']]);
+                        }
                     ?>
                         <th
                             colspan="<?php echo $colspan; ?>"
@@ -1589,7 +1646,25 @@ function getGradeFromScore($obtained, $full_mark, $pdo) {
                                 $class_name
                             );
                     ?>
-                        <?php if($total_only): ?>
+                        <?php if ($compact_single_tabulation): ?>
+                            <?php foreach ($single_display_columns[(int)$sub['id']] as $column): ?>
+                                <?php if ($column === 'pair_cq'): ?>
+                                    <th style="background-color: #ddd;">
+                                        <?php echo getTabulationPairedSubjectInfo($sub['subject_name'])['group'] === 'bangla' ? 'T(CQ)' : 'T'; ?>
+                                    </th>
+                                <?php elseif ($column === 'pair_mcq'): ?>
+                                    <th style="background-color: #ddd;">T(MCQ)</th>
+                                <?php elseif (in_array($column, ['total', 'pair_total', 'ict_total'], true)): ?>
+                                    <th style="background-color: #ddd;">T</th>
+                                <?php elseif ($column === 'prac'): ?>
+                                    <th>P</th>
+                                <?php elseif ($column === 'mcq'): ?>
+                                    <th>MCQ</th>
+                                <?php else: ?>
+                                    <th>CQ</th>
+                                <?php endif; ?>
+                            <?php endforeach; ?>
+                        <?php elseif($total_only): ?>
                             <th style="background-color: #ddd;">
                                 T
                             </th>
@@ -1694,6 +1769,66 @@ function getGradeFromScore($obtained, $full_mark, $pdo) {
                                     $sub,
                                     $class_name
                                 );
+
+                            if ($compact_single_tabulation) {
+                                $columns = $single_display_columns[$sub_id];
+                                $current_mark = $marks_array[$sid][$sub_id] ?? null;
+                                $pair_info = getTabulationPairedSubjectInfo($sub['subject_name']);
+                                $is_ict_display = in_array('ict_total', $columns, true);
+
+                                foreach ($columns as $column) {
+                                    if (in_array($column, ['pair_cq', 'pair_mcq', 'pair_total'], true)) {
+                                        $components = $column === 'pair_total'
+                                            ? ['cq', 'mcq']
+                                            : [$column === 'pair_cq' ? 'cq' : 'mcq'];
+                                        $pair_sum = 0.0;
+                                        $pair_has_marks = false;
+                                        $pair_failed = false;
+
+                                        foreach ($single_pair_ids[$pair_info['group']] ?? [] as $pair_id) {
+                                            $pair_mark = $marks_array[$sid][$pair_id] ?? null;
+                                            if ($pair_mark !== null) {
+                                                $pair_has_marks = true;
+                                                foreach ($components as $component) {
+                                                    $pair_sum += tabulationSafeMark($pair_mark[$component] ?? 0);
+                                                }
+                                            }
+                                            if (!empty($failed_subject_ids[$pair_id])) {
+                                                $pair_failed = true;
+                                            }
+                                        }
+
+                                        $pair_class = $pair_failed ? 'tabulation-fail-mark' : '';
+                                        if ($pair_has_marks) {
+                                            echo "<td class='{$pair_class}' style='background:#f9f9f9; font-weight:bold;'>"
+                                                . $pair_sum . "</td>";
+                                        } else {
+                                            echo "<td>-</td>";
+                                        }
+                                    } elseif ($current_mark === null) {
+                                        echo "<td>-</td>";
+                                    } elseif ($column === 'ict_total') {
+                                        $value = tabulationSafeMark($current_mark['cq'] ?? 0)
+                                            + tabulationSafeMark($current_mark['mcq'] ?? 0)
+                                            + tabulationSafeMark($current_mark['prac'] ?? 0);
+                                        echo "<td class='{$fail_mark_class}' style='background:#f9f9f9; font-weight:bold;'>"
+                                            . $value . "</td>";
+                                    } elseif ($column === 'total') {
+                                        $value = $total_only
+                                            ? number_format($current_mark['total'], 0)
+                                            : $current_mark['total'];
+                                        echo "<td class='{$fail_mark_class}' style='background:#f9f9f9; font-weight:bold;'>"
+                                            . $value . "</td>";
+                                    } else {
+                                        $value = $current_mark[$column] ?? 0;
+                                        // Keep the existing ICT component fail indication.
+                                        $component_class = $is_ict_display && $value > 0 ? $fail_mark_class : '';
+                                        echo "<td class='{$component_class}'>" . ($value > 0 ? $value : '-') . "</td>";
+                                    }
+                                }
+
+                                continue;
+                            }
 
                             if(isset($marks_array[$sid][$sub_id])) {
                                 $m = $marks_array[$sid][$sub_id];

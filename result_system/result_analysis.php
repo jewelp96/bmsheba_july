@@ -1235,7 +1235,7 @@ if (isset($_POST['analyze_result'])) {
                     </select>
                 </div>
                 <div class="col-md-2">
-                    <label class="fw-bold small text-primary">১ম পরীক্ষা (Half Yearly)</label>
+                    <label class="fw-bold small text-primary">বর্তমান পরীক্ষা (Annual)</label>
                     <select name="exam1" class="form-control" required>
                         <option value="">বাছুন...</option>
                         <?php
